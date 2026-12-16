@@ -191,5 +191,5 @@ test("messages are sanitized of credentials", async () => {
 test("console constants and version", () => {
   assert.equal(SERVICE, "magpie-aicoding-console")
   assert.equal(KEY_HEADER, "x-acb-key")
-  assert.equal(VERSION, "2.0.0")
+  assert.equal(VERSION, "2.0.1")
 })
