@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Coding 福利管理台</title>
+  <link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>AI Coding 福利管理台</h1>
+      <p>站点、账号、签到、额度、状态，一个页面统一管理。</p>
+    </div>
+    <div class="actions">
+      <button id="refresh">刷新</button>
+      <button id="checkin" class="primary">一键签到</button>
+      <button id="balance">刷新额度</button>
+    </div>
+  </header>
+  <section class="stats" id="stats"></section>
+  <main>
+    <section class="panel">
+      <h2>站点</h2>
+      <div id="sites" class="grid"></div>
+    </section>
+    <section class="panel">
+      <h2>账号</h2>
+      <form id="account-form" class="form">
+        <select id="site" name="siteId" required></select>
+        <input id="label" name="label" placeholder="账号名称" required>
+        <input id="secret" name="secret" placeholder="Bearer token / API key / Cookie" required>
+        <input id="userId" name="userId" placeholder="X-User-Id（可选）">
+        <button class="primary" type="submit">保存账号</button>
+      </form>
+      <div id="accounts" class="list"></div>
+    </section>
+    <section class="panel">
+      <h2>执行记录</h2>
+      <pre id="events" class="events"></pre>
+    </section>
+  </main>
+  <div id="toast" class="toast" hidden></div>
+  <script src="/ui/app.js" type="module"></script>
+</body>
+</html>

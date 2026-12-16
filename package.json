@@ -1,0 +1,59 @@
+{
+  "name": "magpie-aicoding-console",
+  "version": "1.0.0",
+  "description": "AI Coding benefits management console for magpie: sites, accounts, check-in, quota and status in one local page.",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": "./index.mjs",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "index.mjs",
+    "lib",
+    "page",
+    "ui",
+    "scripts/check.mjs",
+    "tests",
+    "README.md"
+  ],
+  "keywords": [
+    "magpie",
+    "magpie-page",
+    "aicoding",
+    "benefits",
+    "console",
+    "checkin"
+  ],
+  "magpie": {
+    "name": "AI Coding 福利管理台",
+    "summary": {
+      "zh": "在一个本地页面集中管理 AI Coding 福利站点、账号、签到、额度和状态。",
+      "en": "One local console for AI Coding benefit sites, accounts, check-in, quota and status."
+    },
+    "page": {
+      "title": "AI Coding Console",
+      "titles": {
+        "en": "AI Coding Console",
+        "zh": "AI Coding 福利管理台",
+        "zh-TW": "AI Coding 福利管理台"
+      },
+      "file": "page/index.html",
+      "icon": "page/icon.svg",
+      "service": {
+        "port": 3527,
+        "option": "port"
+      }
+    },
+    "options": {
+      "port": 3527
+    },
+    "permissions": [],
+    "icon": ";base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMxMGI4ODQiLz48cGF0aCBkPSJNMTggMjBoMjh2NkgyOHY4aDE2djZIMjh2MTFoLTZWMjB6IiBmaWxsPSJ3aGl0ZSIvPjwvc3ZnPg=="
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "check": "node scripts/check.mjs"
+  }
+}

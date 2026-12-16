@@ -1,0 +1,26 @@
+:root { color-scheme: light dark; --bg: var(--magpie-bg, Canvas); --fg: var(--magpie-fg, CanvasText); --muted: var(--magpie-muted, GrayText); --line: color-mix(in srgb, var(--fg) 14%, transparent); --green: #10b884; --red: #e5484d; --amber: #f5a524 }
+* { box-sizing: border-box }
+body { margin:0; font:13px/1.6 "Segoe UI Variable","Segoe UI",system-ui,sans-serif; color:var(--fg); background:var(--bg) }
+header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px 20px; border-bottom:1px solid var(--line) }
+h1 { margin:0; font-size:18px } h2 { margin:0 0 12px; font-size:14px } p { margin:2px 0 0; color:var(--muted) }
+.actions, .form { display:flex; gap:8px; flex-wrap:wrap }
+button, input, select { font:inherit; min-height:27px; border:1px solid var(--line); border-radius:6px; padding:3px 10px; color:var(--fg); background:transparent }
+button { cursor:pointer } button:hover { border-color:var(--green) } button.primary { color:white; border-color:var(--green); background:var(--green) }
+button:disabled { opacity:.55; cursor:default }
+main { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(320px,.8fr); gap:14px; padding:16px 20px 28px }
+.panel { border:1px solid var(--line); border-radius:10px; padding:14px; min-width:0 }
+.stats { display:flex; gap:10px; padding:14px 20px 0; flex-wrap:wrap }
+.stat { border:1px solid var(--line); border-radius:8px; padding:8px 12px; min-width:100px }
+.stat b { display:block; font-size:18px; font-variant-numeric:tabular-nums }
+.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px }
+.site { border:1px solid var(--line); border-radius:8px; padding:10px }
+.site .name { font-weight:600 } .site .meta { color:var(--muted); font-size:12px }
+.badge { display:inline-block; border-radius:999px; padding:0 8px; font-size:11px; background:color-mix(in srgb,var(--green) 18%,transparent) }
+.badge.ok { color:var(--green) } .badge.bad { color:var(--red); background:color-mix(in srgb,var(--red) 16%,transparent) } .badge.info { color:var(--amber); background:color-mix(in srgb,var(--amber) 16%,transparent) }
+.form { margin-bottom:12px } .form input { flex:1 1 180px; min-width:0 } .form select { min-width:150px }
+.list { display:grid; gap:6px }
+.account { display:flex; align-items:center; justify-content:space-between; gap:8px; border:1px solid var(--line); border-radius:7px; padding:8px }
+.account small { color:var(--muted) }
+.events { max-height:280px; overflow:auto; white-space:pre-wrap; word-break:break-word; color:var(--muted); font:12px/1.5 ui-monospace,monospace }
+.toast { position:fixed; right:18px; bottom:18px; max-width:420px; border:1px solid var(--line); border-radius:8px; padding:10px 14px; background:var(--bg); box-shadow:0 8px 28px rgba(0,0,0,.2) }
+@media (max-width:800px) { main { grid-template-columns:1fr } header { align-items:flex-start; flex-direction:column } }
