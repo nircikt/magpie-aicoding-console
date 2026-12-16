@@ -27,17 +27,17 @@
     "checkin"
   ],
   "magpie": {
-    "name": "AI Coding 福利管理台",
+    "name": "AI管理站",
     "summary": {
       "zh": "在一个本地页面集中管理 AI Coding 福利站点、账号、签到、额度和状态。",
       "en": "One local console for AI Coding benefit sites, accounts, check-in, quota and status."
     },
     "page": {
-      "title": "AI Coding Console",
+      "title": "AI管理站",
       "titles": {
-        "en": "AI Coding Console",
-        "zh": "AI Coding 福利管理台",
-        "zh-TW": "AI Coding 福利管理台"
+        "zh": "AI管理站",
+        "en": "AI Management Station",
+        "zh-TW": "AI管理站"
       },
       "file": "page/index.html",
       "icon": "page/icon.svg",

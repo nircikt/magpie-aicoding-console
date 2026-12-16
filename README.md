@@ -1,4 +1,4 @@
-# AI Coding 福利管理台
+# AI管理站
 
 这是 magpie **page 插件**，不是 provider。它提供一个统一管理页面，集中管理 AI Coding 福利站点、账号、签到、额度与执行记录。
 
