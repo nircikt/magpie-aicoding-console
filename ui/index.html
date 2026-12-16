@@ -13,34 +13,66 @@
       <p>站点、账号、签到、额度、状态，一个页面统一管理。</p>
     </div>
     <div class="actions">
-      <button id="refresh">刷新</button>
-      <button id="checkin" class="primary">一键签到</button>
-      <button id="balance">刷新额度</button>
+      <button id="refresh" type="button">刷新</button>
+      <button id="checkin" class="primary" type="button">一键签到</button>
+      <button id="balance" type="button">刷新额度</button>
     </div>
   </header>
-  <section class="stats" id="stats"></section>
+  <section class="stats" id="stats" aria-live="polite"></section>
+  <div id="boot-error" class="notice bad" role="alert" hidden></div>
+  <noscript><div class="notice bad">需要启用 JavaScript 才能使用本页面。</div></noscript>
   <main>
-    <section class="panel">
+    <section class="panel span2">
       <h2>站点</h2>
       <div id="sites" class="grid"></div>
     </section>
     <section class="panel">
-      <h2>账号</h2>
+      <h2>当前站点</h2>
+      <div id="detail" class="detail"></div>
+    </section>
+    <section class="panel">
+      <h2>添加账号</h2>
       <form id="account-form" class="form">
         <select id="site" name="siteId" required></select>
+        <select id="kind" name="kind" aria-label="凭据类型">
+          <option value="bearer">Bearer / Access Token</option>
+          <option value="refresh">Refresh Token（Sub2API）</option>
+          <option value="cookie">Cookie（NewAPI 会话）</option>
+          <option value="userPassword">账号密码（重登型）</option>
+        </select>
         <input id="label" name="label" placeholder="账号名称" required>
-        <input id="secret" name="secret" placeholder="Bearer token / API key / Cookie" required>
+        <input id="secret" name="secret" type="password" autocomplete="off" placeholder="Token / Refresh Token / Cookie">
+        <input id="username" name="username" placeholder="用户名 / 邮箱（重登型）" hidden>
+        <input id="password" name="password" type="password" autocomplete="off" placeholder="密码（重登型）" hidden>
         <input id="userId" name="userId" placeholder="X-User-Id（可选）">
         <button class="primary" type="submit">保存账号</button>
       </form>
       <div id="accounts" class="list"></div>
     </section>
     <section class="panel">
-      <h2>执行记录</h2>
+      <h2>自动签到</h2>
+      <form id="settings-form" class="form">
+        <label class="check"><input type="checkbox" id="auto-enabled"> 启用自动签到</label>
+        <input type="time" id="auto-time" required aria-label="每日签到时间">
+        <button type="submit">保存设置</button>
+      </form>
+      <p id="schedule-note" class="hint"></p>
+      <div id="site-toggles" class="toggles"></div>
+    </section>
+    <section class="panel span2">
+      <h2>额度记录</h2>
+      <div id="ledger" class="table-wrap"></div>
+    </section>
+    <section class="panel span2">
+      <h2>执行历史</h2>
+      <div id="history" class="list"></div>
+    </section>
+    <section class="panel span2">
+      <h2>事件</h2>
       <pre id="events" class="events"></pre>
     </section>
   </main>
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
   <script src="/ui/app.js" type="module"></script>
 </body>
 </html>

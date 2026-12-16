@@ -1,26 +1,68 @@
-:root { color-scheme: light dark; --bg: var(--magpie-bg, Canvas); --fg: var(--magpie-fg, CanvasText); --muted: var(--magpie-muted, GrayText); --line: color-mix(in srgb, var(--fg) 14%, transparent); --green: #10b884; --red: #e5484d; --amber: #f5a524 }
+:root { color-scheme: light dark; --bg: var(--magpie-bg, Canvas); --fg: var(--magpie-fg, CanvasText); --muted: var(--magpie-muted, GrayText); --line: color-mix(in srgb, var(--fg) 14%, transparent); --green: #10b884; --red: #e5484d; --amber: #f5a524; --blue: #3b82f6 }
 * { box-sizing: border-box }
-body { margin:0; font:13px/1.6 "Segoe UI Variable","Segoe UI",system-ui,sans-serif; color:var(--fg); background:var(--bg) }
-header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px 20px; border-bottom:1px solid var(--line) }
-h1 { margin:0; font-size:18px } h2 { margin:0 0 12px; font-size:14px } p { margin:2px 0 0; color:var(--muted) }
-.actions, .form { display:flex; gap:8px; flex-wrap:wrap }
-button, input, select { font:inherit; min-height:27px; border:1px solid var(--line); border-radius:6px; padding:3px 10px; color:var(--fg); background:transparent }
-button { cursor:pointer } button:hover { border-color:var(--green) } button.primary { color:white; border-color:var(--green); background:var(--green) }
-button:disabled { opacity:.55; cursor:default }
-main { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(320px,.8fr); gap:14px; padding:16px 20px 28px }
-.panel { border:1px solid var(--line); border-radius:10px; padding:14px; min-width:0 }
-.stats { display:flex; gap:10px; padding:14px 20px 0; flex-wrap:wrap }
-.stat { border:1px solid var(--line); border-radius:8px; padding:8px 12px; min-width:100px }
-.stat b { display:block; font-size:18px; font-variant-numeric:tabular-nums }
-.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px }
-.site { border:1px solid var(--line); border-radius:8px; padding:10px }
-.site .name { font-weight:600 } .site .meta { color:var(--muted); font-size:12px }
-.badge { display:inline-block; border-radius:999px; padding:0 8px; font-size:11px; background:color-mix(in srgb,var(--green) 18%,transparent) }
-.badge.ok { color:var(--green) } .badge.bad { color:var(--red); background:color-mix(in srgb,var(--red) 16%,transparent) } .badge.info { color:var(--amber); background:color-mix(in srgb,var(--amber) 16%,transparent) }
-.form { margin-bottom:12px } .form input { flex:1 1 180px; min-width:0 } .form select { min-width:150px }
-.list { display:grid; gap:6px }
-.account { display:flex; align-items:center; justify-content:space-between; gap:8px; border:1px solid var(--line); border-radius:7px; padding:8px }
-.account small { color:var(--muted) }
-.events { max-height:280px; overflow:auto; white-space:pre-wrap; word-break:break-word; color:var(--muted); font:12px/1.5 ui-monospace,monospace }
-.toast { position:fixed; right:18px; bottom:18px; max-width:420px; border:1px solid var(--line); border-radius:8px; padding:10px 14px; background:var(--bg); box-shadow:0 8px 28px rgba(0,0,0,.2) }
-@media (max-width:800px) { main { grid-template-columns:1fr } header { align-items:flex-start; flex-direction:column } }
+[hidden] { display: none !important }
+body { margin: 0; font: 13px/1.6 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; color: var(--fg); background: var(--bg) }
+header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 20px; border-bottom: 1px solid var(--line) }
+h1 { margin: 0; font-size: 18px }
+h2 { margin: 0 0 12px; font-size: 14px }
+p { margin: 2px 0 0; color: var(--muted) }
+button:focus-visible, input:focus-visible, select:focus-visible, .site:focus-visible { outline: 2px solid var(--green); outline-offset: 2px }
+.actions, .form { display: flex; gap: 8px; flex-wrap: wrap }
+button, input, select { font: inherit; min-height: 27px; border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; color: var(--fg); background: transparent }
+button { cursor: pointer }
+button:hover { border-color: var(--green) }
+button.primary { color: #fff; border-color: var(--green); background: var(--green) }
+button:disabled { opacity: .55; cursor: default }
+main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 16px 20px 28px }
+.panel { border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0 }
+.span2 { grid-column: 1 / -1 }
+.stats { display: flex; gap: 10px; padding: 14px 20px 0; flex-wrap: wrap }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-width: 100px }
+.stat span { color: var(--muted) }
+.stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px }
+.site { border: 1px solid var(--line); border-radius: 8px; padding: 10px; text-align: left; background: transparent; display: block; width: 100% }
+.site.active { border-color: var(--green); box-shadow: 0 0 0 1px var(--green) }
+.site .name { font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 6px }
+.site .meta, .meta { color: var(--muted); font-size: 12px }
+.cap { font-size: 11px; font-weight: 500; border-radius: 999px; padding: 0 7px; background: color-mix(in srgb, var(--muted) 14%, transparent); white-space: nowrap }
+.cap-supported-server { color: var(--green); background: color-mix(in srgb, var(--green) 15%, transparent) }
+.cap-experimental { color: var(--amber); background: color-mix(in srgb, var(--amber) 16%, transparent) }
+.cap-manual-only { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent) }
+.cap-balance-only { color: var(--blue); background: color-mix(in srgb, var(--blue) 14%, transparent) }
+.badge { display: inline-block; border-radius: 999px; padding: 0 8px; font-size: 11px; background: color-mix(in srgb, var(--green) 18%, transparent); white-space: nowrap }
+.badge.ok { color: var(--green) }
+.badge.bad { color: var(--red); background: color-mix(in srgb, var(--red) 16%, transparent) }
+.badge.info { color: var(--amber); background: color-mix(in srgb, var(--amber) 16%, transparent) }
+.badge.ev-increased, .badge.ev-confirmed { color: var(--green) }
+.badge.ev-pending, .badge.ev-unknown { color: var(--amber); background: color-mix(in srgb, var(--amber) 16%, transparent) }
+.badge.ev-unconfirmed { color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent) }
+.form { margin-bottom: 12px }
+.form input, .form select { flex: 1 1 180px; min-width: 0 }
+.form button { flex: 0 0 auto }
+.check { display: inline-flex; align-items: center; gap: 6px; color: var(--fg); white-space: nowrap }
+.check input { min-height: auto; flex: 0 0 auto }
+.list { display: grid; gap: 6px }
+.account { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--line); border-radius: 7px; padding: 8px }
+.account small { color: var(--muted) }
+.row-actions { display: flex; gap: 6px; flex-shrink: 0 }
+.hint { color: var(--muted); font-size: 12px }
+.detail-head { font-size: 15px; display: flex; align-items: center; gap: 8px }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 10px 0 }
+.kv dt { color: var(--muted) }
+.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere }
+.detail .actions { margin-top: 8px }
+.toggles { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 8px }
+.table-wrap { overflow-x: auto }
+.ledger { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums }
+.ledger th, .ledger td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap }
+.ledger th { color: var(--muted); font-weight: 500 }
+.history-item { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap }
+.history-item small { color: var(--muted) }
+.history-item span:last-child { overflow-wrap: anywhere }
+.events { max-height: 240px; overflow: auto; white-space: pre-wrap; word-break: break-word; color: var(--muted); font: 12px/1.5 ui-monospace, monospace; margin: 0 }
+.toast { position: fixed; right: 18px; bottom: 18px; max-width: 420px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; background: var(--bg); box-shadow: 0 8px 28px rgba(0, 0, 0, .2); z-index: 10 }
+.notice { margin: 12px 20px 0; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--line) }
+.notice.bad { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, transparent); background: color-mix(in srgb, var(--red) 8%, transparent) }
+body.busy button[data-act], body.busy [data-account-checkin], body.busy [data-del] { opacity: .55; pointer-events: none }
+@media (max-width: 800px) { main { grid-template-columns: 1fr } header { align-items: flex-start; flex-direction: column } }
