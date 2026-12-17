@@ -7,14 +7,14 @@ import { createMemoryClaims, createFileClaims } from "../lib/claims.mjs"
 
 test("memory claims dedupe pending/success and release deterministic failures", () => {
   const claims = createMemoryClaims()
-  const key = "anyrouter:a:2026-12-06"
+  const key = "omniai:a:2026-12-06"
   assert.equal(claims.claim(key).claimed, true)
   assert.equal(claims.claim(key).claimed, false)
   assert.equal(claims.claim(key).existing.status, "pending")
   claims.finish(key, "success")
   assert.equal(claims.claim(key).claimed, false)
   assert.equal(claims.claim(key).existing.status, "success")
-  const key2 = "anyrouter:b:2026-12-06"
+  const key2 = "omniai:b:2026-12-06"
   claims.claim(key2)
   claims.release(key2)
   assert.equal(claims.claim(key2).claimed, true)

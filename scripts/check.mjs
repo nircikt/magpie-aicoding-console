@@ -18,18 +18,22 @@ check(pkg.files.includes("ui") && pkg.files.includes("page") && pkg.files.includ
 check(!pkg.magpie.providers, "no provider declaration (console only)")
 check(!pkg.magpie.tools, "no tool declaration (console only)")
 check(pkg.version === VERSION, `version consistent (pkg ${pkg.version} === lib ${VERSION})`)
+const svg = readFileSync(join(root, "page/icon.svg"), "utf8").trim()
+check(/^<svg\b[^>]*xmlns="http:\/\/www\.w3\.org\/2000\/svg"[\s\S]*<\/svg>$/.test(svg), "icon is a raw SVG document")
+check(pkg.magpie.icon?.startsWith("data:image/svg+xml;base64,"), "plugin icon has a valid SVG data URL prefix")
+check(pkg.magpie.page.icon === "page/icon.svg", "page icon refers to the packaged SVG asset")
+check(Buffer.from((pkg.magpie.icon ?? "").split(",")[1] ?? "", "base64").toString("utf8").trim() === svg, "embedded icon matches the SVG asset")
 
 // 协议注册表覆盖全部站点；手动/仅额度站点不得被当作可自动。
 const AUTOMATABLE = new Set(["supported-server", "experimental"])
-check(SITES.length === 14, "14 sites")
-check(new Set(SITES.map((s) => s.id)).size === 14, "unique site ids")
+check(SITES.length === 6, "6 sites")
+check(new Set(SITES.map((s) => s.id)).size === 6, "unique site ids")
 for (const site of SITES) {
   check(PROTOCOL_IDS.includes(site.protocol), `protocol registered: ${site.id} -> ${site.protocol}`)
   check(["supported-server", "experimental", "manual-only", "balance-only"].includes(site.capability), `capability valid: ${site.id}`)
 }
 check(SITES.find((s) => s.id === "keyruo").capability === "manual-only", "telegram site is manual-only")
-check(SITES.find((s) => s.id === "codearts").capability === "manual-only", "codearts is manual-only")
-check(SITES.find((s) => s.id === "stepcode").capability === "balance-only", "stepcode is balance-only")
+check(!SITES.some((s) => ["anyrouter", "codearts", "stepcode", "codebuddy-cn", "minimax", "zcode", "qingxiang", "apifuli"].includes(s.id)), "removed sites are not registered")
 check(SITES.find((s) => s.id === "chatflows").resetHour === 12, "chatflows resets at 12:00")
 
 // 结果枚举包含取消/手动/歧义相关状态。
@@ -72,7 +76,10 @@ for (const file of files) {
   check(!text.includes("\uFFFD"), `${rel} no U+FFFD`)
   const ctrl = text.match(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/)
   check(!ctrl, `${rel} no control chars`)
-  check(!/D:\\DSH|C:\\Users/.test(text), `${rel} no local paths`)
+  // 本地审计证据不发布；运行代码与发布文件不得泄漏本机路径。
+  if (!file.startsWith(join(root, "docs", "audits"))) {
+    check(!/D:\\DSH|C:\\Users/.test(text), `${rel} no local paths`)
+  }
 }
 check(SERVICE === "magpie-aicoding-console", "service id")
 check(KEY_HEADER === "x-acb-key", "key header")

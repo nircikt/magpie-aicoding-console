@@ -21,25 +21,25 @@ test("dayKey and periodStartAt honor 12:00 reset (Chatflows)", () => {
 })
 
 test("normalizeSettings falls back on invalid values", () => {
-  const bad = normalizeSettings({ enabled: "yes", time: "99:99", locale: "xx", siteEnabled: { anyrouter: false }, autoRetry: { delaysMin: [] } })
+  const bad = normalizeSettings({ enabled: "yes", time: "99:99", locale: "xx", siteEnabled: { omniai: false }, autoRetry: { delaysMin: [] } })
   assert.equal(bad.enabled, true)
   assert.equal(bad.time, DEFAULT_TIME)
   assert.equal(bad.locale, "zh-CN")
-  assert.equal(bad.siteEnabled.anyrouter, false)
+  assert.equal(bad.siteEnabled.omniai, false)
   assert.deepEqual(bad.autoRetry.delaysMin, [10, 30, 120])
   assert.equal(normalizeSettings(null).time, DEFAULT_TIME)
 })
 
 test("isSiteEnabled respects global and per-site switches", () => {
-  assert.equal(isSiteEnabled(settings, "anyrouter"), true)
-  assert.equal(isSiteEnabled(normalizeSettings({ enabled: false }), "anyrouter"), false)
-  assert.equal(isSiteEnabled(normalizeSettings({ siteEnabled: { anyrouter: false } }), "anyrouter"), false)
+  assert.equal(isSiteEnabled(settings, "omniai"), true)
+  assert.equal(isSiteEnabled(normalizeSettings({ enabled: false }), "omniai"), false)
+  assert.equal(isSiteEnabled(normalizeSettings({ siteEnabled: { omniai: false } }), "omniai"), false)
   assert.equal(isSiteEnabled(settings, "nope"), false)
 })
 
 test("scheduledToday / nextSiteScheduledAt for reset-0 and reset-12", () => {
   const now = T("2026-12-06T02:02:00Z")
-  assert.equal(scheduledToday(settings, now, "anyrouter"), T("2026-12-06T02:01:00Z"))
+  assert.equal(scheduledToday(settings, now, "omniai"), T("2026-12-06T02:01:00Z"))
   assert.equal(scheduledToday(settings, now, "chatflows"), T("2026-12-05T04:01:00Z"))
   assert.equal(nextSiteScheduledAt(settings, now, "chatflows"), T("2026-12-06T04:01:00Z"))
 })
@@ -52,20 +52,20 @@ test("nextScheduledAt picks earliest enabled site and rolls to next day", () => 
 
 test("single-site 00:10 schedule rolls across Beijing midnight", () => {
   const single = normalizeSettings({ time: "00:10" })
-  assert.equal(nextScheduledAt(single, T("2026-11-09T15:59:00Z"), "anyrouter"), T("2026-11-09T16:10:00Z"))
-  assert.equal(nextScheduledAt(single, T("2026-11-09T16:10:00Z"), "anyrouter"), T("2026-11-10T16:10:00Z"))
+  assert.equal(nextScheduledAt(single, T("2026-11-09T15:59:00Z"), "omniai"), T("2026-11-09T16:10:00Z"))
+  assert.equal(nextScheduledAt(single, T("2026-11-09T16:10:00Z"), "omniai"), T("2026-11-10T16:10:00Z"))
 })
 
 test("retryPlan backs off 10/30/120 minutes within the same period", () => {
   const ts = T("2026-12-06T02:02:00Z")
   const retryable = { retryable: true }
-  const first = retryPlan(null, retryable, ts, "anyrouter")
+  const first = retryPlan(null, retryable, ts, "omniai")
   assert.deepEqual(first, { day: "2026-12-06", attempt: 1, at: ts + 10 * 60_000 })
-  const second = retryPlan(first, retryable, ts, "anyrouter")
+  const second = retryPlan(first, retryable, ts, "omniai")
   assert.deepEqual(second, { day: "2026-12-06", attempt: 2, at: ts + 30 * 60_000 })
-  const third = retryPlan(second, retryable, ts, "anyrouter")
+  const third = retryPlan(second, retryable, ts, "omniai")
   assert.deepEqual(third, { day: "2026-12-06", attempt: 3, at: ts + 120 * 60_000 })
-  const fourth = retryPlan(third, retryable, ts, "anyrouter")
+  const fourth = retryPlan(third, retryable, ts, "omniai")
   assert.equal(fourth.at, ts + 120 * 60_000)
   assert.equal(retryPlan(null, { retryable: false }, ts), null)
 })

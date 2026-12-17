@@ -9,12 +9,20 @@ import { checkAccount, summarize, resetDefaultClaims } from "../lib/checkin.mjs"
 import { createMemoryClaims } from "../lib/claims.mjs"
 import { scriptedFetch, fixedNow, baseAccount } from "./helpers.mjs"
 
-const anyrouter = SITES.find((s) => s.id === "anyrouter")
+const newapiFixture = Object.freeze({
+  id: "newapi-fixture", name: "New API Fixture", origin: "https://newapi-fixture.example", protocol: "newapi",
+  capability: "supported-server", resetHour: 0, checkinPath: "/profile", balancePath: "/api/user/self",
+  authKinds: ["bearer", "cookie"], verified: true,
+})
 const now = fixedNow()
 
-test("14 site catalog with unique ids and protocol metadata", () => {
-  assert.equal(SITES.length, 14)
-  assert.equal(new Set(SITES.map((s) => s.id)).size, 14)
+test("6 site catalog with unique ids and protocol metadata", () => {
+  assert.equal(SITES.length, 6)
+  assert.equal(new Set(SITES.map((s) => s.id)).size, 6)
+  assert.equal(SITES.some((s) => s.id === "apifuli"), false)
+  for (const id of ["codebuddy-cn", "minimax", "zcode", "codearts", "stepcode"]) {
+    assert.equal(SITES.some((s) => s.id === id), false)
+  }
   for (const s of SITES) {
     assert.ok(s.protocol, s.id)
     assert.ok(["supported-server", "experimental", "manual-only", "balance-only"].includes(s.capability), s.id)
@@ -23,7 +31,8 @@ test("14 site catalog with unique ids and protocol metadata", () => {
   assert.equal(SITES.find((s) => s.id === "chatflows").resetHour, 12)
   assert.equal(SITES.find((s) => s.id === "xingchi").origin, "https://xingchiapi.com")
   assert.equal(SITES.find((s) => s.id === "jarvis").origin, "https://jarvisai.to")
-  assert.equal(SITES.find((s) => s.id === "qingxiang").origin, "https://gogo.aiqingxiang.xyz")
+  assert.equal(SITES.some((s) => s.id === "qingxiang"), false)
+  assert.equal(SITES.some((s) => s.id === "anyrouter"), false)
 })
 
 test("classify covers real check-in semantics", () => {
@@ -47,17 +56,17 @@ test("private endpoints are rejected, public site urls accepted", () => {
   assert.equal(isPrivateUrl("http://[::1]/x"), true)
   assert.equal(isPrivateUrl("http://[fe80::1]/x"), true)
   assert.equal(isPrivateUrl("http://10.1.2.3/x"), true)
-  assert.equal(isPrivateUrl("https://anyrouter.top/api/user/checkin"), false)
-  assert.equal(isSiteUrl("https://anyrouter.top/profile", "anyrouter"), true)
-  assert.equal(isSiteUrl("https://anyrouter.top/profile", "omniai"), false)
-  assert.equal(isSiteUrl("https://evil.example/x", "anyrouter"), false)
+  assert.equal(isPrivateUrl("https://sub.omniai.cc/api/v1/auth/me"), false)
+  assert.equal(isSiteUrl("https://sub.omniai.cc/custom/daily-checkin", "omniai"), true)
+  assert.equal(isSiteUrl("https://sub.omniai.cc/custom/daily-checkin", "xingchi"), false)
+  assert.equal(isSiteUrl("https://evil.example/x", "omniai"), false)
 })
 
 test("store keeps secrets out of public view and state file", () => {
   const dir = mkdtempSync(join(tmpdir(), "acb-store-"))
   try {
     const store = createStore(dir)
-    const saved = store.upsertAccount({ id: "a1", siteId: "anyrouter", label: "A", credential: { kind: "bearer", value: "super-secret-token" } })
+    const saved = store.upsertAccount({ id: "a1", siteId: "omniai", label: "A", credential: { kind: "bearer", value: "super-secret-token" } })
     assert.equal(saved.hasSecret, true)
     assert.equal("secret" in saved, false)
     assert.equal("credential" in saved, false)
@@ -74,7 +83,7 @@ test("store keeps secrets out of public view and state file", () => {
 test("store migrates legacy plaintext accounts into separated credentials", () => {
   const dir = mkdtempSync(join(tmpdir(), "acb-legacy-"))
   try {
-    writeFileSync(join(dir, "aicoding-console.json"), JSON.stringify({ version: 1, accounts: [{ id: "old", siteId: "anyrouter", label: "Old", secret: "LEGACY_SECRET", metadata: {} }], events: [] }))
+    writeFileSync(join(dir, "aicoding-console.json"), JSON.stringify({ version: 1, accounts: [{ id: "old", siteId: "omniai", label: "Old", secret: "LEGACY_SECRET", metadata: {} }], events: [] }))
     const store = createStore(dir)
     const accounts = store.publicAccounts()
     assert.equal(accounts.length, 1)
@@ -83,6 +92,32 @@ test("store migrates legacy plaintext accounts into separated credentials", () =
     assert.equal(store.getCredential("old").value, "LEGACY_SECRET")
     assert.equal(readFileSync(join(dir, "aicoding-console.json"), "utf8").includes("LEGACY_SECRET"), false)
     assert.equal(readFileSync(join(dir, "aicoding-console-state.json"), "utf8").includes("LEGACY_SECRET"), false)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test("store normalizes removed AnyRouter state without discarding supported sites", () => {
+  const dir = mkdtempSync(join(tmpdir(), "acb-removed-site-"))
+  try {
+    const file = join(dir, "aicoding-console-state.json")
+    writeFileSync(file, JSON.stringify({
+      version: 2, selectedSiteId: "anyrouter",
+      settings: { siteEnabled: { anyrouter: false, omniai: false } },
+      accounts: [{ id: "old", siteId: "anyrouter" }, { id: "kept", siteId: "omniai", label: "Kept" }],
+      sites: { anyrouter: { completed: { old: "2026-12-06" } }, omniai: { completed: { kept: "2026-12-06" } } },
+    }), "utf8")
+    const store = createStore(dir)
+    const state = store.read()
+    assert.equal(state.selectedSiteId, "omniai")
+    assert.deepEqual(state.accounts.map((a) => a.id), ["kept"])
+    assert.equal(Object.hasOwn(state.sites, "anyrouter"), false)
+    assert.equal(Object.hasOwn(state.settings.siteEnabled, "anyrouter"), false)
+    assert.equal(state.settings.siteEnabled.omniai, false)
+    assert.deepEqual(state.sites.omniai.completed, { kept: "2026-12-06" })
+    assert.throws(() => store.selectSite("anyrouter"), { message: "unknown siteId", status: 400 })
+    store.selectSite("xingchi")
+    assert.equal(store.read().selectedSiteId, "xingchi")
+    assert.equal(createStore(dir).read().selectedSiteId, "xingchi")
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).selectedSiteId, "xingchi")
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -96,7 +131,7 @@ test("newapi bearer checkin follows self -> status -> claim -> review", async ()
     { method: "GET", includes: "/api/user/self", body: { success: true, data: { id: 1, username: "u", quota: 1100, used_quota: 0 } } },
   ], { record })
   const result = await checkAccount({
-    account: baseAccount(), site: anyrouter, credential: { kind: "bearer", value: "TOKEN" },
+    account: baseAccount(), site: newapiFixture, credential: { kind: "bearer", value: "TOKEN" },
     fetchImpl, now, sleep: async () => {}, claims: createMemoryClaims(),
   })
   assert.equal(result.outcome, "success")
@@ -117,7 +152,7 @@ test("newapi already-today short-circuits before any claim POST", async () => {
     { method: "GET", includes: "/api/user/checkin?", body: { success: true, data: { stats: { checked_in_today: true, records: [] }, quota_awarded: 50 } } },
   ], { record })
   const result = await checkAccount({
-    account: baseAccount({ id: "already1" }), site: anyrouter, credential: { kind: "bearer", value: "TOKEN" },
+    account: baseAccount({ id: "already1" }), site: newapiFixture, credential: { kind: "bearer", value: "TOKEN" },
     fetchImpl, now, sleep: async () => {}, claims: createMemoryClaims(),
   })
   assert.equal(result.outcome, "already")
@@ -135,11 +170,11 @@ test("same site/account/day second run is deduped without fetch", async () => {
     { method: "POST", includes: "/api/user/checkin", body: { success: true, message: "签到成功", data: {} } },
     { method: "GET", includes: "/api/user/self", body: { success: true, data: { id: 9, username: "u", quota: 100, used_quota: 0 } } },
   ])
-  const first = await checkAccount({ account, site: anyrouter, credential: { kind: "bearer", value: "TOKEN" }, fetchImpl, now, sleep: async () => {}, claims })
+  const first = await checkAccount({ account, site: newapiFixture, credential: { kind: "bearer", value: "TOKEN" }, fetchImpl, now, sleep: async () => {}, claims })
   assert.equal(first.outcome, "success")
   let called = false
   const second = await checkAccount({
-    account, site: anyrouter, credential: { kind: "bearer", value: "TOKEN" },
+    account, site: newapiFixture, credential: { kind: "bearer", value: "TOKEN" },
     fetchImpl: async () => { called = true; throw new Error("should not fetch") }, now, claims,
   })
   assert.equal(second.outcome, "already")
@@ -151,7 +186,7 @@ test("cancelled checkin never reports success", async () => {
   const ctrl = new AbortController()
   ctrl.abort()
   const result = await checkAccount({
-    account: baseAccount(), site: anyrouter, credential: { kind: "bearer", value: "TOKEN" },
+    account: baseAccount(), site: newapiFixture, credential: { kind: "bearer", value: "TOKEN" },
     signal: ctrl.signal, now, fetchImpl: async () => { throw new Error("should not be called") },
   })
   assert.equal(result.outcome, "cancelled")
@@ -160,7 +195,7 @@ test("cancelled checkin never reports success", async () => {
 
 test("missing credential is login_required without fetch", async () => {
   let called = false
-  const result = await checkAccount({ account: baseAccount(), site: anyrouter, now, fetchImpl: async () => { called = true; throw new Error("no") } })
+  const result = await checkAccount({ account: baseAccount(), site: newapiFixture, now, fetchImpl: async () => { called = true; throw new Error("no") } })
   assert.equal(result.outcome, "login_required")
   assert.equal(called, false)
 })
@@ -180,7 +215,7 @@ test("messages are sanitized of credentials", async () => {
     { method: "POST", includes: "/api/user/checkin", body: { success: false, message: "error token SUPER_SECRET_VALUE leaked" } },
   ])
   const result = await checkAccount({
-    account: baseAccount({ id: "san1" }), site: anyrouter, credential: { kind: "bearer", value: "SUPER_SECRET_VALUE" },
+    account: baseAccount({ id: "san1" }), site: newapiFixture, credential: { kind: "bearer", value: "SUPER_SECRET_VALUE" },
     fetchImpl, now, sleep: async () => {}, claims: createMemoryClaims(),
   })
   assert.equal(result.outcome, "failure")
@@ -191,5 +226,5 @@ test("messages are sanitized of credentials", async () => {
 test("console constants and version", () => {
   assert.equal(SERVICE, "magpie-aicoding-console")
   assert.equal(KEY_HEADER, "x-acb-key")
-  assert.equal(VERSION, "2.0.1")
+  assert.equal(VERSION, "2.1.0")
 })

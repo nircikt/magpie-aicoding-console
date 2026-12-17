@@ -12,3 +12,5 @@
 3. **new-api 会话过期**：依赖 cookie 有效期；过期后走重登录协议，需用户凭据。
 
 4. **额度账本为本地估算**：非上游权威账单，仅用于去重与趋势展示。
+
+5. **浏览器登录态直读的覆盖范围**：只读取本机 Chrome/Edge 的 Local Storage，覆盖 OmniAi、星驰API、ChatflowsAI、贾维斯 4 个站点；不读取 Chrome v20 加密 Cookie 与 IndexedDB，也不读密码库。若站点把会话放在 Cookie/IndexedDB，需改用“启动调试浏览器”在目标标签页内读取；AgentRouter、KEY RUO 仍走手动方式。登录态为一次性快照，续期/换设备后需重新读取。

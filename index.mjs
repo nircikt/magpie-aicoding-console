@@ -11,7 +11,6 @@ export default {
       const port = Number.isInteger(value) && value > 0 && value < 65536 ? value : undefined
       started = startService({
         port,
-        configDir: input?.directory,
         log: (level, message) => {
           try { input?.client?.app?.log?.({ body: { service: "aicoding-console", level, message } }) } catch {}
         },

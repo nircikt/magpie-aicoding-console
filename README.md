@@ -1,25 +1,36 @@
 # AI管理站
 
-magpie **page 插件**（不是 provider）。一个本地管理页面，集中管理 AI Coding 福利站点的账号、签到、额度与执行记录。当前版本 `2.0.0`。
+magpie **page 插件**（不是 provider）。一个本地管理页面，集中管理 AI Coding 福利站点的账号、签到、额度与执行记录。当前版本 `2.1.0`。
 
 ## 架构
 - `page/index.html` + `page/boot.js`：沙箱带路页，只通过 `window.magpie.service()` 跳到插件自托管服务，不直连网关、不含内联脚本。
 - `lib/server.mjs`：唯一服务端执行点，仅监听回环（IPv4 `127.0.0.1` 主绑 + IPv6 `::1` best-effort）。闸序：Host → Origin 三态（缺失 / `null` / 本机）→ OPTIONS 预检 → `x-acb-key` 定时安全比较 → body 限额 → 业务。
 - `lib/protocols/*`：按站点协议分派的纯函数适配器（`newapi` / `sub2api` 五变体 / `newapi-relogin` / 通用 `bearer-claim` / 手动占位），依赖注入 `fetchImpl/now/sleep/claims`，可单测回放。
 - `lib/state.mjs`、`lib/quota-ledger.mjs`、`lib/claims.mjs`、`lib/scheduler.mjs`：北京时间日切、额度证据账本、非幂等写持久化占位、每日/重试/额度复核调度。
-- `ui/*`：站点网格、当前站点状态卡、凭据表单、自动签到设置、额度记录表、执行历史与事件。
+- `ui/*`：站点网格与 7 日心跳、账号详情抽屉、凭据表单与登录验证反馈、命令面板、筛选/分组/标签/批量、到期提醒、自动签到设置、额度记录表、执行历史与事件。
+
+## 管理界面
+- **总览**：账号/今日完成/待办/到期/异常 5 项指标、近 7 天趋势（原生 meter）、最新余额、待办与异常列表；站点卡片带 Uptime Kuma 风格 7 日心跳。
+- **账号**：全文搜索（名称/站点/分组/标签/备注）、站点/来源/状态筛选、6 种快捷筛选、分组与标签面筛选、可点击列头排序、标准/紧凑密度；详情抽屉展示资料、最近执行与额度快照，凭据永不回显。
+- **批量**：启用、停用、删除（二次确认）、统一分组、追加标签、批量签到/查余额；分组标签通过逐账号 `PATCH` 落地。
+- **到期提醒**：公开对象只带 `credentialExpiresAt` / `credentialUpdatedAt` 两个时间戳（不含凭据值），7 天内到期或已过期时在概览显示横幅并可一键筛到账号列表。
+- **登录态导入中心**：magpie 宿主账号预览/引用导入；浏览器登录态默认直接读取本机 Chrome/Edge 的 Local Storage（不启动浏览器、不读密码库），复制 access token、refresh token 与过期时间，重复导入自动更新已有浏览器账号；调试浏览器 CDP 作为备用。预览只显示脱敏身份、来源配置与到期时间。
+- **效率**：`Ctrl/⌘+K` 命令面板（跳面板、搜索账号、导出、运行调度）、`/` 聚焦搜索、`R` 刷新、`Esc` 关抽屉/命令面板；堆叠式带类型 toast；30 秒可见页自动刷新（编辑时自动跳过）。
+- **记录**：额度账本合计行与 CSV 导出、任务历史结果筛选与扩展加载（服务端最多 200 条）、CSV 导出、调度运行态与手动触发。
+
+UI 设计参照了 [whyour/qinglong](https://github.com/whyour/qinglong)（任务/环境变量/日志分层）、[louislam/uptime-kuma](https://github.com/louislam/uptime-kuma)（心跳条与状态色）、[dani-garcia/vaultwarden](https://github.com/dani-garcia/vaultwarden)（搜索、分组、凭据不回显），但实现完全本地、无外部资源依赖。
 
 ## 站点与自动化能力
-- `supported-server`（可用导入凭据在服务端完成）：AnyRouter（newapi）、OmniAi / 星驰API / ChatflowsAI / 轻享AI / AI福利站 / 贾维斯（sub2api 五变体）、AgentRouter（newapi-relogin，开启 Turnstile 时只能手动）。
-- `experimental`（通用 Bearer/客户端头，未经一手协议校准，结果以站点返回为准）：CodeBuddy CN、MiniMax、ZCode。
-- `manual-only`（只能在浏览器打开站点完成）：KEY RUO（Telegram 机器人）、CodeArts（需 HMAC 签名）。
-- `balance-only`（仅只读额度查询）：StepCode。
+- `supported-server`（可用导入凭据在服务端完成）：OmniAi / 星驰API / ChatflowsAI / 贾维斯（sub2api 变体）、AgentRouter（newapi-relogin，开启 Turnstile 时只能手动）。
+- `manual-only`：KEY RUO（Telegram Bot）。
 
-站点 origin、重置时刻以 `anyrouter-auto-checkin` 实测表为准；ChatflowsAI 每日 12:00（北京时间）重置，其余每日 00:00 重置。
+站点注册表当前只有以上 6 个站点；未接入的站点不会出现在面板、导入预览或调度里。
+
+站点 origin、重置时刻按各站点实测表为准；ChatflowsAI 每日 12:00（北京时间）重置，其余每日 00:00 重置。
 
 ## 凭据与安全
 - 状态与凭据分离：`aicoding-console-state.json` 不含任何凭据；`aicoding-console-credentials.json` 独立保存，权限 `0600`（Windows 上 `0600` 不保证生效，请自行收紧目录权限）。旧版明文 `aicoding-console.json` 会在首次启动时自动迁移并清洗。
-- API / UI / 日志 / 历史 / 事件永不返回凭据；消息经脱敏（Bearer / sk- / JWT / 密码等）。
+- API / UI / 日志 / 历史 / 事件永不返回凭据；消息经脱敏（Bearer / sk- / JWT / 密码等）。到期提醒只公开凭据时间戳，不公开凭据内容。
 - 凭据类型：`bearer`（Access Token / API Key）、`refresh`（Sub2API Refresh Token，自动换取并写回轮换后的 token）、`cookie`（NewAPI 会话 Cookie）、`userPassword`（重登型邮箱/密码）。
 - 上游端点必须精确等于注册表 origin；拒绝 localhost / 私有 / link-local / 云元数据地址。
 - 非幂等写先落持久化占位（pending/success/unknown），同站点+账号+周期不重复提交；只有能证明未执行的确定性失败才释放。
@@ -31,7 +42,7 @@ magpie **page 插件**（不是 provider）。一个本地管理页面，集中�
 
 ## 主要接口
 `GET /api/ping`、`GET /api/health`（公开）；`GET /`（注入 page key）；`GET /ui/*`（静态）。
-需 `x-acb-key`：`GET /api/state`、`GET /api/sites`、`POST /api/sites/:id/select`、`PATCH /api/settings`、`POST /api/accounts`、`DELETE /api/accounts/:id`、`POST /api/checkin`、`POST /api/balance`、`POST /api/open`、`GET /api/history`、`GET /api/quota-ledger`、`GET /api/scheduler`、`POST /api/scheduler/run`。
+需 `x-acb-key`：`GET /api/state`、`GET /api/sites`、`POST /api/sites/:id/select`、`PATCH /api/settings`、`POST /api/accounts`、`PATCH /api/accounts/:id`、`DELETE /api/accounts/:id`、`POST /api/accounts/bulk`、`GET /api/export`、`GET /api/host-accounts`(+`/import`)、`GET /api/browser-accounts`(+`/import`)、`POST /api/checkin`、`POST /api/balance`、`POST /api/open`、`GET /api/history?limit=200`、`GET /api/quota-ledger`、`GET /api/scheduler`、`POST /api/scheduler/run`。
 
 ## 安装
 ```text
@@ -43,10 +54,15 @@ page 插件无需 provider 登录；首次使用需在页面中手动录入各�
 ```powershell
 node --test tests/*.test.mjs
 node scripts/check.mjs
+node scripts/smoke-ui.mjs          # 起真实服务，验证响应头/鉴权/账号 CRUD/脱敏导出（20 项）
+node scripts/dev-ui.mjs 3527       # 本地页面验收实例；端口占用会自动换到空闲端口并打印真实 URL
 ```
+
+`tests/ui-form.test.mjs` 覆盖表单保存与登录反馈；`tests/ui-structure.test.mjs` 检查 id/CSP/无障碍名称；`tests/ui-render.test.mjs` 用冻结时钟验证站点重置周期、北京时间格式化、到期提醒与心跳渲染。合计 133 项单测 + 20 项真实服务冒烟。
 
 ## 空白页排查
 1. 确认服务在跑：`curl http://127.0.0.1:3527/api/ping` 应返回 `version`/`instance`/`storeIdentity`。
 2. 带路页会显示目标地址；若 5 秒后仍空白，按提示在本机浏览器打开该地址或点“重试”。
 3. 端口被旧实例占用时，`/api/ping` 的 `version`/`instance` 应与装机包一致；必要时 `magpie plugin off/on`（不要重启 magpie）。
 4. 页面壳出现但内容空白，多为 CSP/资源加载问题；本版本 CSP 用 `script-src 'self'` 并补 `frame-ancestors`，Origin 三态与 OPTIONS 预检均已处理。
+5. 端口被旧实例占用时，旧进程可能仍提供旧路由/新页面：以 `/api/ping` 的 `instance` 与当前启动实例比对，不要只看页面能打开。`scripts/dev-ui.mjs` 会先探测空闲端口并回显 `instance`。

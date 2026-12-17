@@ -37,5 +37,5 @@ export const fixedNow = (iso = "2026-12-06T02:02:00.000Z") => {
 }
 
 export function baseAccount(overrides = {}) {
-  return { id: "a1", siteId: "anyrouter", label: "A", enabled: true, metadata: {}, ...overrides }
+  return { id: "a1", siteId: "omniai", label: "A", enabled: true, metadata: {}, ...overrides }
 }

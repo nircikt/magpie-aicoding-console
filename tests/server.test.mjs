@@ -1,12 +1,12 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, readFileSync } from "node:fs"
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import http from "node:http"
 import { startService } from "../lib/server.mjs"
 import { KEY_HEADER, VERSION, SERVICE } from "../lib/sites.mjs"
-import { scriptedFetch } from "./helpers.mjs"
+import { scriptedFetch, fixedNow } from "./helpers.mjs"
 
 function raw(base, path, { method = "GET", headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
@@ -67,16 +67,22 @@ test("Host and Origin gates", async (t) => {
   const { base, key } = await boot(t)
   assert.equal((await raw(base, "/api/state", { headers: { ...auth(key), host: "evil.example" } })).status, 403)
   assert.equal((await raw(base, "/api/state", { headers: { ...auth(key), origin: "https://evil.example" } })).status, 403)
-  assert.equal((await raw(base, "/api/state", { headers: { ...auth(key), origin: "null" } })).status, 200)
+  const opaque = await raw(base, "/api/state", { headers: { ...auth(key), origin: "null" } })
+  assert.equal(opaque.status, 200)
+  assert.equal(opaque.headers["access-control-allow-origin"], "null")
+  const script = await raw(base, "/ui/app.js", { headers: { origin: "null" } })
+  assert.equal(script.status, 200)
+  assert.equal(script.headers["access-control-allow-origin"], "null")
 })
 
 test("state payload has full shape and never exposes secrets", async (t) => {
   const { base, key } = await boot(t)
   const body = JSON.parse((await raw(base, "/api/state", { headers: auth(key) })).body)
-  assert.equal(body.sites.length, 14)
+  assert.equal(body.sites.length, 6)
   assert.deepEqual(body.accounts, [])
   assert.ok(body.settings)
-  assert.ok(body.selectedSiteId)
+  assert.equal(body.selectedSiteId, "omniai")
+  assert.equal(body.sites.some((s) => s.id === "anyrouter"), false)
   assert.ok(body.today)
   assert.deepEqual(body.quotaLedger, [])
   assert.deepEqual(body.history, [])
@@ -85,7 +91,7 @@ test("state payload has full shape and never exposes secrets", async (t) => {
 
 test("body limit and malformed json are controlled errors", async (t) => {
   const { base, key } = await boot(t)
-  const big = JSON.stringify({ siteId: "anyrouter", label: "x", secret: "A".repeat(70 * 1024) })
+  const big = JSON.stringify({ siteId: "omniai", label: "x", secret: "A".repeat(70 * 1024) })
   const tooBig = await raw(base, "/api/accounts", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: big })
   assert.equal(tooBig.status, 413)
   const bad = await raw(base, "/api/accounts", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: "{not json" })
@@ -100,12 +106,14 @@ test("static traversal is blocked and CSP is present", async (t) => {
   const csp = home.headers["content-security-policy"]
   assert.ok(csp.includes("frame-ancestors"))
   assert.ok(csp.includes("script-src 'self'"))
+  assert.ok(csp.includes("http://127.0.0.1:*"))
+  assert.ok(csp.includes("connect-src 'self'"))
   assert.equal(home.headers["x-content-type-options"], "nosniff")
 })
 
 test("account CRUD keeps secret out of API and state file", async (t) => {
   const { base, key, dir } = await boot(t)
-  const save = await raw(base, "/api/accounts", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: JSON.stringify({ siteId: "anyrouter", label: "A", credential: { kind: "bearer", value: "SERVER_SECRET_TOKEN" } }) })
+  const save = await raw(base, "/api/accounts", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: JSON.stringify({ siteId: "omniai", label: "A", credential: { kind: "bearer", value: "SERVER_SECRET_TOKEN" } }) })
   assert.equal(save.status, 200)
   const account = JSON.parse(save.body).account
   assert.equal(account.hasSecret, true)
@@ -121,35 +129,87 @@ test("account CRUD keeps secret out of API and state file", async (t) => {
   assert.equal(readFileSync(join(dir, "aicoding-console-credentials.json"), "utf8").includes("SERVER_SECRET_TOKEN"), false)
 })
 
-test("checkin runs the protocol and persists result/ledger/completed", async (t) => {
+test("OmniAi Sub2API checkin refreshes credentials and persists result/ledger/completed", async (t) => {
+  const record = []
   const fetchImpl = scriptedFetch([
-    { method: "GET", includes: "/api/user/self", body: { success: true, data: { id: 1, username: "u", quota: 1000, used_quota: 0 } } },
-    { method: "GET", includes: "/api/user/checkin?", body: { success: true, data: { stats: { checked_in_today: false, records: [] } } } },
-    { method: "POST", includes: "/api/user/checkin", body: { success: true, message: "签到成功", data: { quota_awarded: 100 } } },
-    { method: "GET", includes: "/api/user/self", body: { success: true, data: { id: 1, username: "u", quota: 1100, used_quota: 0 } } },
-  ])
-  const { base, key } = await boot(t, { fetchImpl })
-  await raw(base, "/api/accounts", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: JSON.stringify({ siteId: "anyrouter", label: "A", credential: { kind: "bearer", value: "TOKEN" } }) })
-  const run = await raw(base, "/api/checkin", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: JSON.stringify({ siteId: "anyrouter" }) })
+    { method: "POST", includes: "/api/v1/auth/refresh", body: { code: 0, data: { access_token: "AT1", refresh_token: "RT2", expires_in: 3600 } } },
+    { method: "GET", includes: "/api/v1/auth/me", body: { code: 0, data: { id: 42, username: "u", balance: 1.5 } } },
+    { method: "GET", includes: "/api/checkin/status", body: { code: 0, data: { enabled: true, checked_in: false, can_checkin: true, period_key: "2026-12-06", amount: 0.2, history: [] } } },
+    { method: "POST", includes: "/api/checkin", body: { code: 0, data: { reward_amount: 0.2 } } },
+    { method: "GET", includes: "/api/v1/auth/me", body: { code: 0, data: { id: 42, username: "u", balance: 1.7 } } },
+  ], { record })
+  const now = fixedNow()
+  const { base, key, dir } = await boot(t, { fetchImpl, now })
+  const saved = await raw(base, "/api/accounts", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: JSON.stringify({ siteId: "omniai", label: "A", credential: { kind: "refresh", refreshToken: "RT" } }) })
+  assert.equal(saved.status, 200)
+  const account = JSON.parse(saved.body).account
+  const run = await raw(base, "/api/checkin", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: JSON.stringify({ siteId: "omniai" }) })
   assert.equal(run.status, 200)
   const result = JSON.parse(run.body)
   assert.equal(result.summary.outcome, "ok")
+  assert.equal(result.results.length, 1)
   assert.equal(result.results[0].outcome, "success")
+  assert.equal(result.results[0].posted, true)
+  assert.equal(result.results[0].serverCheckedIn, true)
+  assert.equal(result.results[0].balanceBeforeQuota, 750000)
+  assert.equal(result.results[0].balanceQuota, 850000)
+  assert.equal(result.results[0].rewardQuota, 100000)
+  assert.deepEqual(record.map((r) => [r.method, new URL(r.url).pathname]), [
+    ["POST", "/api/v1/auth/refresh"], ["GET", "/api/v1/auth/me"], ["GET", "/api/checkin/status"],
+    ["POST", "/api/checkin"], ["GET", "/api/v1/auth/me"],
+  ])
+  assert.ok(record.every((r) => new URL(r.url).origin === "https://sub.omniai.cc"))
+  assert.deepEqual(JSON.parse(record[0].body), { refresh_token: "RT" })
+  assert.ok(record.slice(1).every((r) => r.headers.Authorization === "Bearer AT1"))
+  const credential = JSON.parse(readFileSync(join(dir, "aicoding-console-credentials.json"), "utf8")).credentials[account.id]
+  assert.equal(credential.refreshToken, "RT2")
+  assert.equal(credential.accessToken, "AT1")
+  assert.equal(credential.expiresAt, now() + 3600000)
   const state = JSON.parse((await raw(base, "/api/state", { headers: auth(key) })).body)
-  assert.equal(state.sites.find((s) => s.id === "anyrouter").lastResult.outcome, "success")
-  assert.ok(state.quotaLedger.length >= 1)
+  assert.equal(state.sites.find((s) => s.id === "omniai").lastResult.outcome, "success")
+  assert.equal(state.sites.find((s) => s.id === "omniai").completed[account.id], "2026-12-06")
+  assert.equal(state.quotaLedger.length, 1)
   const ledger = JSON.parse((await raw(base, "/api/quota-ledger", { headers: auth(key) })).body)
-  assert.ok(ledger.records.length >= 1)
+  assert.equal(ledger.records.length, 1)
+  assert.equal(ledger.records[0].siteId, "omniai")
+  assert.equal(ledger.records[0].localAccountId, account.id)
+  assert.equal(ledger.records[0].beforeQuota, 750000)
+  assert.equal(ledger.records[0].afterQuota, 850000)
+  assert.equal(ledger.records[0].apiStatus, "success")
   const history = JSON.parse((await raw(base, "/api/history", { headers: auth(key) })).body)
-  assert.ok(history.history.length >= 1)
+  assert.equal(history.history.length, 1)
+  assert.equal(history.history[0].accountId, account.id)
+  assert.equal(history.history[0].outcome, "success")
+  const persisted = JSON.parse(readFileSync(join(dir, "aicoding-console-state.json"), "utf8"))
+  assert.equal(persisted.sites.omniai.completed[account.id], "2026-12-06")
+  assert.deepEqual(persisted.sites.omniai.quotaRecords, ledger.records)
+})
+
+test("removed AnyRouter selection falls back to OmniAi and its API routes reject use", async (t) => {
+  const record = []
+  const { base, key, dir } = await boot(t, { fetchImpl: scriptedFetch([], { record }) })
+  writeFileSync(join(dir, "aicoding-console-state.json"), JSON.stringify({ version: 2, selectedSiteId: "anyrouter" }), "utf8")
+  const state = JSON.parse((await raw(base, "/api/state", { headers: auth(key) })).body)
+  assert.equal(state.selectedSiteId, "omniai")
+  const sites = JSON.parse((await raw(base, "/api/sites", { headers: auth(key) })).body).sites
+  assert.equal(sites.some((s) => s.id === "anyrouter"), false)
+  assert.equal((await raw(base, "/api/sites/anyrouter", { headers: auth(key) })).status, 404)
+  assert.equal((await raw(base, "/api/sites/anyrouter/select", { method: "POST", headers: auth(key) })).status, 400)
+  for (const path of ["/api/accounts", "/api/checkin", "/api/balance", "/api/open"]) {
+    const res = await raw(base, path, { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: JSON.stringify({ siteId: "anyrouter", credential: { kind: "bearer", value: "REMOVED_SITE_TOKEN" } }) })
+    assert.equal(res.status, 400, path)
+    assert.equal(JSON.parse(res.body).error, "unknown siteId", path)
+  }
+  assert.deepEqual(record, [], "removed site must never reach upstream")
+  assert.equal(JSON.parse((await raw(base, "/api/state", { headers: auth(key) })).body).selectedSiteId, "omniai")
 })
 
 test("open endpoint only allows registered site origins", async (t) => {
   const { base, key } = await boot(t)
-  const ok = await raw(base, "/api/open", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: JSON.stringify({ siteId: "anyrouter" }) })
+  const ok = await raw(base, "/api/open", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: JSON.stringify({ siteId: "omniai" }) })
   assert.equal(ok.status, 200)
-  assert.ok(JSON.parse(ok.body).url.startsWith("https://anyrouter.top"))
-  const evil = await raw(base, "/api/open", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: JSON.stringify({ siteId: "anyrouter", url: "https://evil.example/x" }) })
+  assert.ok(JSON.parse(ok.body).url.startsWith("https://sub.omniai.cc"))
+  const evil = await raw(base, "/api/open", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: JSON.stringify({ siteId: "omniai", url: "https://evil.example/x" }) })
   assert.equal(evil.status, 400)
 })
 
@@ -162,5 +222,5 @@ test("settings update normalizes and scheduler endpoint responds", async (t) => 
   assert.equal(settings.time, "09:30")
   const sched = await raw(base, "/api/scheduler", { headers: auth(key) })
   assert.equal(sched.status, 200)
-  assert.ok(JSON.parse(sched.body).sites.anyrouter)
+  assert.ok(JSON.parse(sched.body).sites.omniai)
 })

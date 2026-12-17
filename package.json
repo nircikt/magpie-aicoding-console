@@ -1,6 +1,6 @@
 {
   "name": "magpie-aicoding-console",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "AI Coding benefits management console for magpie: sites, accounts, check-in, quota and status in one local page.",
   "type": "module",
   "main": "./index.mjs",
@@ -50,10 +50,12 @@
       "port": 3527
     },
     "permissions": [],
-    "icon": ";base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMxMGI4ODQiLz48cGF0aCBkPSJNMTggMjBoMjh2NkgyOHY4aDE2djZIMjh2MTFoLTZWMjB6IiBmaWxsPSJ3aGl0ZSIvPjwvc3ZnPg=="
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgdmlld0JveD0iMCAwIDY0IDY0Ij4KICA8cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNiIgZmlsbD0iI0U4RjdGMSIvPgogIDxyZWN0IHg9IjEzIiB5PSIxNCIgd2lkdGg9IjM4IiBoZWlnaHQ9IjM2IiByeD0iOCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMTBCODg0IiBzdHJva2Utd2lkdGg9IjQiLz4KICA8cGF0aCBkPSJNMTMgMjVoMzgiIHN0cm9rZT0iIzEwQjg4NCIgc3Ryb2tlLXdpZHRoPSI0Ii8+CiAgPGNpcmNsZSBjeD0iMjAiIGN5PSIxOS41IiByPSIyIiBmaWxsPSIjMTBCODg0Ii8+CiAgPGNpcmNsZSBjeD0iMjciIGN5PSIxOS41IiByPSIyIiBmaWxsPSIjMTBCODg0Ii8+CiAgPHBhdGggZD0iTTIyIDM1aDIwTTIyIDQzaDEzIiBzdHJva2U9IiMxMEI4ODQiIHN0cm9rZS13aWR0aD0iNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cjwvc3ZnPg=="
   },
   "scripts": {
     "test": "node --test tests/*.test.mjs",
-    "check": "node scripts/check.mjs"
+    "check": "node scripts/check.mjs",
+    "smoke": "node scripts/smoke-ui.mjs",
+    "dev": "node scripts/dev-ui.mjs"
   }
 }

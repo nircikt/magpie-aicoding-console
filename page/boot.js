@@ -7,29 +7,28 @@
   const retry = document.getElementById("retry")
   const show = (text) => { if (said) said.textContent = text }
   const showAddress = (url) => { if (address) { address.textContent = url; address.hidden = false } }
+  const settle = (promise, fallback = null, ms = 1500) => Promise.race([
+    Promise.resolve(promise).catch(() => fallback),
+    new Promise((done) => setTimeout(() => done(fallback), ms)),
+  ])
 
   try {
     let port = DEFAULT_PORT
-    try {
-      const opts = await window.magpie?.options?.get?.()
-      const value = Number(opts?.port)
-      if (Number.isInteger(value) && value > 0 && value < 65536) port = value
-    } catch {}
+    const opts = await settle(window.magpie?.options?.get?.(), null)
+    const value = Number(opts?.port)
+    if (Number.isInteger(value) && value > 0 && value < 65536) port = value
     const query = new URLSearchParams({ embedded: "1", _: String(Date.now()) })
-    try {
-      const current = await window.magpie?.ready
-      if (current?.lang) query.set("lang", current.lang)
-      if (current?.dark) query.set("theme", "dark")
-    } catch {}
+    const current = await settle(window.magpie?.ready, null)
+    if (current?.lang) query.set("lang", current.lang)
+    if (current?.dark) query.set("theme", "dark")
 
     let base = ""
-    try {
-      let service = window.magpie?.service
-      if (typeof service === "function") service = await service.call(window.magpie)
-      else if (service && typeof service.then === "function") service = await service
-      if (service && typeof service === "object") service = service.url || service.base || service.href
-      if (typeof service === "string" && /^https?:\/\//i.test(service)) base = service
-    } catch (error) {
+    let service = window.magpie?.service
+    if (typeof service === "function") service = await settle(service.call(window.magpie), null)
+    else if (service && typeof service.then === "function") service = await settle(service, null)
+    if (service && typeof service === "object") service = service.url || service.base || service.href
+    if (typeof service === "string" && /^https?:\/\//i.test(service)) base = service
+    if (!base) {
       show("读取宿主服务地址失败，改用默认端口…")
     }
     if (!base) base = `http://127.0.0.1:${port}/`

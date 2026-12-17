@@ -8,6 +8,11 @@ import { scriptedFetch, fixedNow, baseAccount } from "./helpers.mjs"
 const now = fixedNow()
 const site = (id) => SITES.find((s) => s.id === id)
 const sleep = async () => {}
+const newapiFixture = {
+  id: "newapi-fixture", name: "New API Fixture", origin: "https://newapi-fixture.example", protocol: "newapi",
+  capability: "supported-server", resetHour: 0, checkinPath: "/profile", balancePath: "/api/user/self",
+  authKinds: ["bearer", "cookie"], verified: true,
+}
 
 test("sub2api refresh rotates tokens, claims, then reviews balance", async () => {
   const record = []
@@ -80,33 +85,6 @@ test("relogin success confirms reward via checked_in and log", async () => {
   assert.equal(result.rewardQuota, 12500000)
 })
 
-test("generic bearer claim posts to site endpoint with Bearer header", async () => {
-  const record = []
-  const fetchImpl = scriptedFetch([
-    { method: "POST", includes: "/v2/billing/meter/daily-checkin", body: { message: "签到成功" } },
-  ], { record })
-  const result = await checkAccount({
-    account: baseAccount({ id: "cb1", siteId: "codebuddy-cn" }), site: site("codebuddy-cn"),
-    credential: { kind: "bearer", value: "TOK" }, fetchImpl, now, claims: createMemoryClaims(),
-  })
-  assert.equal(result.outcome, "success")
-  assert.equal(record[0].headers.authorization, "Bearer TOK")
-})
-
-test("zcode claim sends client identity headers", async () => {
-  const record = []
-  const fetchImpl = scriptedFetch([
-    { method: "POST", includes: "/api/v1/zcode-plan/billing/claim", body: { message: "签到成功" } },
-  ], { record })
-  const result = await checkAccount({
-    account: baseAccount({ id: "zc1", siteId: "zcode", metadata: { deviceMid: "dev-1" } }), site: site("zcode"),
-    credential: { kind: "bearer", value: "TOK" }, fetchImpl, now, claims: createMemoryClaims(),
-  })
-  assert.equal(result.outcome, "success")
-  assert.equal(record[0].headers["user-agent"], "ZCode/3.16.2")
-  assert.equal(record[0].headers["x-device-mid"], "dev-1")
-})
-
 test("newapi HTML challenge response is interface_changed, not success", async () => {
   const fetchImpl = scriptedFetch([
     { method: "GET", includes: "/api/user/self", body: { success: true, data: { id: 1, username: "u", quota: 100, used_quota: 0 } } },
@@ -114,19 +92,22 @@ test("newapi HTML challenge response is interface_changed, not success", async (
     { method: "POST", includes: "/api/user/checkin", body: "<html><body>please wait</body></html>" },
   ])
   const result = await checkAccount({
-    account: baseAccount({ id: "html1" }), site: site("anyrouter"),
+    account: baseAccount({ id: "html1" }), site: newapiFixture,
     credential: { kind: "bearer", value: "TOKEN" }, fetchImpl, now, sleep, claims: createMemoryClaims(),
   })
   assert.equal(result.outcome, "interface_changed")
   assert.ok(!result.serverCheckedIn)
 })
 
-test("stepcode is balance-only and never claims", async () => {
-  let called = false
-  const result = await checkAccount({
-    account: baseAccount({ id: "sc1", siteId: "stepcode" }), site: site("stepcode"),
-    credential: { kind: "bearer", value: "TOK" }, now, fetchImpl: async () => { called = true; throw new Error("no") },
-  })
-  assert.equal(result.outcome, "inactive")
-  assert.equal(called, false)
+test("removed experimental sites are no longer registered", async () => {
+  for (const id of ["anyrouter", "codebuddy-cn", "minimax", "zcode", "codearts", "stepcode"]) {
+    let called = false
+    const result = await checkAccount({
+      account: baseAccount({ id: `removed-${id}`, siteId: id }), site: null,
+      credential: { kind: "bearer", value: "TOK" }, now,
+      fetchImpl: async () => { called = true; throw new Error("no") },
+    })
+    assert.equal(result.outcome, "interface_changed")
+    assert.equal(called, false)
+  }
 })

@@ -17,20 +17,20 @@ test("quotaEvidence classifies increased / pending / confirmed / unknown / uncon
 })
 
 test("quotaRecordKey isolates account / site / day", () => {
-  assert.notEqual(quotaRecordKey("101", "2026-12-06", "anyrouter"), quotaRecordKey("102", "2026-12-06", "anyrouter"))
-  assert.notEqual(quotaRecordKey("101", "2026-12-06", "anyrouter"), quotaRecordKey("101", "2026-12-06", "chatflows"))
-  assert.notEqual(quotaRecordKey("101", "2026-12-06", "anyrouter"), quotaRecordKey("101", "2026-12-07", "anyrouter"))
+  assert.notEqual(quotaRecordKey("101", "2026-12-06", "omniai"), quotaRecordKey("102", "2026-12-06", "omniai"))
+  assert.notEqual(quotaRecordKey("101", "2026-12-06", "omniai"), quotaRecordKey("101", "2026-12-06", "chatflows"))
+  assert.notEqual(quotaRecordKey("101", "2026-12-06", "omniai"), quotaRecordKey("101", "2026-12-07", "omniai"))
 })
 
 test("upsertQuotaRecord keeps independent records per account/site/day", () => {
   const day = "2026-12-06"
   let records = []
-  records = upsertQuotaRecord(records, { account: acc("101"), accountId: "localA", day, outcome: "success", posted: true, serverCheckedIn: true, balanceBeforeQuota: 1000, balanceQuota: 1100, timestamp: 1 }, "anyrouter")
-  records = upsertQuotaRecord(records, { account: acc("102"), accountId: "localB", day, outcome: "success", posted: true, serverCheckedIn: true, balanceBeforeQuota: 500, balanceQuota: 600, timestamp: 2 }, "anyrouter")
+  records = upsertQuotaRecord(records, { account: acc("101"), accountId: "localA", day, outcome: "success", posted: true, serverCheckedIn: true, balanceBeforeQuota: 1000, balanceQuota: 1100, timestamp: 1 }, "omniai")
+  records = upsertQuotaRecord(records, { account: acc("102"), accountId: "localB", day, outcome: "success", posted: true, serverCheckedIn: true, balanceBeforeQuota: 500, balanceQuota: 600, timestamp: 2 }, "omniai")
   records = upsertQuotaRecord(records, { account: acc("101"), accountId: "localA", day, outcome: "success", posted: true, serverCheckedIn: true, balanceBeforeQuota: 900, balanceQuota: 950, timestamp: 3 }, "chatflows")
   assert.equal(records.length, 3)
-  const a = records.find((r) => r.key === quotaRecordKey("101", day, "anyrouter"))
-  const b = records.find((r) => r.key === quotaRecordKey("102", day, "anyrouter"))
+  const a = records.find((r) => r.key === quotaRecordKey("101", day, "omniai"))
+  const b = records.find((r) => r.key === quotaRecordKey("102", day, "omniai"))
   const c = records.find((r) => r.key === quotaRecordKey("101", day, "chatflows"))
   assert.equal(a.beforeQuota, 1000); assert.equal(a.afterQuota, 1100); assert.equal(a.apiStatus, "success")
   assert.equal(b.beforeQuota, 500)
@@ -40,10 +40,10 @@ test("upsertQuotaRecord keeps independent records per account/site/day", () => {
 
 test("delayed balance probe updates afterQuota without inventing a baseline", () => {
   const day = "2026-12-06"
-  let records = upsertQuotaRecord([], { account: acc("7"), accountId: "L", day, outcome: "success", posted: true, serverCheckedIn: true, balanceBeforeQuota: 1000, balanceQuota: 1000, timestamp: 10 }, "anyrouter")
+  let records = upsertQuotaRecord([], { account: acc("7"), accountId: "L", day, outcome: "success", posted: true, serverCheckedIn: true, balanceBeforeQuota: 1000, balanceQuota: 1000, timestamp: 10 }, "omniai")
   assert.equal(quotaEvidence(records[0]).kind, "pending")
   assert.equal(shouldReviewBalance(records[0]), true)
-  records = upsertQuotaRecord(records, { account: acc("7"), accountId: "L", day, outcome: "ready", posted: false, balanceQuota: 1200, timestamp: 20 }, "anyrouter")
+  records = upsertQuotaRecord(records, { account: acc("7"), accountId: "L", day, outcome: "ready", posted: false, balanceQuota: 1200, timestamp: 20 }, "omniai")
   assert.equal(records[0].beforeQuota, 1000)
   assert.equal(records[0].afterQuota, 1200)
   assert.equal(records[0].apiStatus, "success")
@@ -54,7 +54,7 @@ test("delayed balance probe updates afterQuota without inventing a baseline", ()
 test("normalizeQuotaRecords marks legacy history and never fabricates beforeQuota", () => {
   const day = "2026-12-06"
   const history = [{ account: acc("5"), day, status: "success", balanceQuota: 800, timestamp: 5 }]
-  const records = normalizeQuotaRecords([], history, "anyrouter")
+  const records = normalizeQuotaRecords([], history, "omniai")
   assert.equal(records.length, 1)
   assert.equal(records[0].legacy, true)
   assert.equal(records[0].beforeQuota, null)
