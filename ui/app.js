@@ -369,7 +369,7 @@ function renderStats(state) {
   })
   const max = Math.max(1, ...days.map((d) => d.ok + d.other))
   // 原生 meter 以真实计数绘制条形图，避免 CSP 下的内联 style。
-  put("#trend", (state.history || []).length ? days.map((d) => `<div class="trend-day"><span>${esc(d.day.slice(5))}</span><div class="trend-bars"><meter min="0" max="${max}" value="${d.ok}" title="成功或已完成 ${d.ok} 次">${d.ok}</meter><meter class="other" min="0" max="${max}" value="${d.other}" title="其他结果 ${d.other} 次">${d.other}</meter></div><b>${d.ok + d.other}</b></div>`).join("") + '<p class="hint">按执行次数统计，并非独立账号数。深色为成功，橙色为其他结果。</p>' : empty("还没有签到趋势", "实际执行后，会在这里显示近 7 天记录。"))
+  put("#trend", (state.history || []).length ? days.map((d) => `<div class="trend-day"><span>${esc(d.day.slice(5))}</span><div class="trend-bars"><meter min="0" max="${max}" value="${d.ok}" title="成功或已完成 ${d.ok} 次">${d.ok}</meter><meter class="other" min="0" max="${max}" value="${d.other}" title="其他结果 ${d.other} 次">${d.other}</meter></div><b>${d.ok + d.other}</b></div>`).join("") + '<p class="hint">按执行次数统计，并非独立账号数。深色为成功，浅灰为其他结果。</p>' : empty("还没有签到趋势", "实际执行后，会在这里显示近 7 天记录。"))
 }
 
 function renderExpiry(state) {
