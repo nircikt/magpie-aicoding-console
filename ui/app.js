@@ -190,6 +190,32 @@ function historyRows(state = current) {
   return [...base, ...historyExtra.filter((h) => !seen.has(historyKey(h)))]
 }
 
+// 相邻的同站点、同结果、同文案合并为一条，重复次数以 ×N 呈现，避免长列表被刷屏。
+function groupSimilar(rows, keyFn, windowMs = 10 * 60 * 1000) {
+  const groups = []
+  for (const row of rows) {
+    const key = keyFn(row)
+    const last = groups[groups.length - 1]
+    const first = last?.rows[0]
+    if (last && last.key === key && Math.abs((first?.timestamp || 0) - (row.timestamp || 0)) <= windowMs) last.rows.push(row)
+    else groups.push({ key, rows: [row] })
+  }
+  return groups
+}
+function repeatBadge(count) { return count > 1 ? `<span class="repeat">×${count}</span>` : "" }
+function renderEvents(events) {
+  const el = $("#events")
+  if (!el) return
+  const rows = (events || []).slice(-120).reverse().map((e) => ({ ...e, timestamp: typeof e.at === "number" ? e.at : Date.parse(e.at) }))
+  const groups = groupSimilar(rows, (e) => `${e.type || ""}|${e.siteId || ""}|${e.outcome || ""}|${e.message || ""}`)
+  el.innerHTML = groups.length ? groups.map((g) => {
+    const e = g.rows[0]
+    const detail = [e.siteId, e.accountId, e.outcome].filter(Boolean).map((v) => esc(v)).join(" · ")
+    const message = e.message ? ` · ${esc(e.message)}` : ""
+    return `<div class="event-row"><small>${esc(fmtTime(e.timestamp))}</small><span class="event-type">${esc(e.type || "event")}${repeatBadge(g.rows.length)}</span><span>${detail}${message}</span></div>`
+  }).join("") : '<p class="hint">暂无服务事件。</p>'
+}
+
 const WRITE_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"])
 const KEY_RELOAD_GAP_MS = 60000
 function allowKeyReload() {
@@ -331,7 +357,10 @@ function renderStats(state) {
   const known = latest.filter((r) => Number.isFinite(r.afterQuota))
   put("#balance-summary", `<div class="balance-total">${known.length ? esc(fmtQuota(known.reduce((sum, r) => sum + r.afterQuota, 0))) : "—"}</div><p>${known.length} / ${state.accounts.length} 个账号有余额快照</p><p class="hint">原始额度按 500,000 = $1 换算。仅每账号最新记录，非历史累加；不同站点额度不可互通。</p>${known.slice(0, 4).map((r) => `<div class="summary-row"><span>${esc(siteName(r.siteId))}</span><b>${esc(fmtQuota(r.afterQuota))}</b></div>`).join("")}`)
   put("#todos", pending.length ? pending.slice(0, 6).map((a) => `<div class="summary-row"><div><b>${esc(a.label)}</b><small>${esc(siteName(a.siteId))} · ${a.hasSecret ? "待执行验证" : "需要登录凭据"}</small></div><button type="button" data-quick-checkin="${esc(a.id)}">签到</button></div>`).join("") : empty(state.accounts.length ? "今日没有待办" : "先添加一个账号", "已停用账号不会计入待办。"))
-  put("#anomalies", exceptions.length ? exceptions.slice(0, 5).map((h) => `<div class="summary-row"><div>${statusBadge(h.outcome)}<small>${esc(siteName(h.siteId))} · ${esc(fmtTime(h.timestamp))}</small><p>${esc(h.message || h.reason || "查看任务历史了解详情")}</p></div></div>`).join("") : empty("暂无异常记录", "执行后的异常和需手动处理状态会显示在这里。"))
+  put("#anomalies", exceptions.length ? groupSimilar(exceptions, (h) => `${h.siteId}|${h.outcome}|${h.message || h.reason || ""}`).slice(0, 5).map((g) => {
+    const h = g.rows[0]
+    return `<div class="summary-row"><div>${statusBadge(h.outcome)}${repeatBadge(g.rows.length)}<small>${esc(siteName(h.siteId))} · ${esc(fmtTime(h.timestamp))}</small><p>${esc(h.message || h.reason || "查看任务历史了解详情")}</p></div></div>`
+  }).join("") : empty("暂无异常记录", "执行后的异常和需手动处理状态会显示在这里。"))
   const days = Array.from({ length: 7 }, (_, i) => {
     const ts = Date.now() - (6 - i) * DAY_MS
     const day = dayOf(ts)
@@ -340,7 +369,7 @@ function renderStats(state) {
   })
   const max = Math.max(1, ...days.map((d) => d.ok + d.other))
   // 原生 meter 以真实计数绘制条形图，避免 CSP 下的内联 style。
-  put("#trend", (state.history || []).length ? days.map((d) => `<div class="trend-day"><span>${esc(d.day.slice(5))}</span><div class="trend-bars"><meter min="0" max="${max}" value="${d.ok}" title="成功或已完成 ${d.ok} 次">${d.ok}</meter><meter class="other" min="0" max="${max}" value="${d.other}" title="其他结果 ${d.other} 次">${d.other}</meter></div><b>${d.ok + d.other}</b></div>`).join("") + '<p class="hint">按执行次数统计，并非独立账号数。蓝紫为成功，橙色为其他结果。</p>' : empty("还没有签到趋势", "实际执行后，会在这里显示近 7 天记录。"))
+  put("#trend", (state.history || []).length ? days.map((d) => `<div class="trend-day"><span>${esc(d.day.slice(5))}</span><div class="trend-bars"><meter min="0" max="${max}" value="${d.ok}" title="成功或已完成 ${d.ok} 次">${d.ok}</meter><meter class="other" min="0" max="${max}" value="${d.other}" title="其他结果 ${d.other} 次">${d.other}</meter></div><b>${d.ok + d.other}</b></div>`).join("") + '<p class="hint">按执行次数统计，并非独立账号数。深色为成功，橙色为其他结果。</p>' : empty("还没有签到趋势", "实际执行后，会在这里显示近 7 天记录。"))
 }
 
 function renderExpiry(state) {
@@ -567,28 +596,37 @@ function renderLedger(state) {
   put("#ledger-summary", `<div><span>记录数</span><b>${rows.length}</b></div><div class="${total > 0 ? "up" : total < 0 ? "down" : ""}"><span>额度变化合计</span><b>${rows.length ? esc(fmtChange(total)) : "—"}</b></div><div><span>有变化记录</span><b>${changes.filter((v) => v !== 0).length}</b></div><div><span>站点</span><b>${new Set(rows.map((r) => r.siteId)).size}</b></div>`)
   if (!rows.length) { put("#ledger", '<p class="hint">暂无额度记录。签到成功或刷新额度后会出现签到前后余额与证据。</p>'); return }
   const shown = rows.slice(0, 300)
+  const hasBefore = shown.some((r) => Number.isFinite(r.beforeQuota))
+  const hasChange = shown.some((r) => { const ev = evidenceOf(r); return Number.isFinite(ev.creditChange ?? ev.balanceChange) })
   const body = shown.map((r) => {
     const ev = evidenceOf(r)
+    const change = ev.creditChange ?? ev.balanceChange
     return `<tr>
       <td>${esc(r.day)}</td><td>${esc(siteName(r.siteId))}</td><td>${esc(r.account?.username || r.account?.id || "—")}</td>
-      <td class="numeric">${esc(fmtQuota(r.beforeQuota))}</td><td class="numeric">${esc(fmtQuota(r.afterQuota))}</td>
-      <td class="numeric">${esc(fmtChange(ev.creditChange ?? ev.balanceChange))}</td><td><span class="badge ev-${esc(ev.kind)}">${esc(outcomeLabel(ev.kind))}</span></td>
+      ${hasBefore ? `<td class="numeric">${esc(fmtQuota(r.beforeQuota))}</td>` : ""}<td class="numeric">${esc(fmtQuota(r.afterQuota))}</td>
+      ${hasChange ? `<td class="numeric">${esc(fmtChange(change))}</td>` : ""}<td><span class="badge ev-${esc(ev.kind)}">${esc(outcomeLabel(ev.kind))}</span></td>
       <td>${esc(outcomeLabel(r.apiStatus))}</td>
     </tr>`
   }).join("")
   const truncated = rows.length > shown.length ? `<p class="hint">仅显示前 ${shown.length} 条（共 ${rows.length} 条）；用筛选缩小范围，或导出 CSV 查看全部筛选结果。</p>` : ""
-  put("#ledger", `<table class="ledger"><thead><tr><th>周期</th><th>站点</th><th>账号</th><th class="numeric">签到前</th><th class="numeric">签到后</th><th class="numeric">额度变化</th><th>证据</th><th>接口状态</th></tr></thead><tbody>${body}</tbody></table>${truncated}`)
+  const head = `<tr><th>周期</th><th>站点</th><th>账号</th>${hasBefore ? '<th class="numeric">签到前</th>' : ""}<th class="numeric">签到后</th>${hasChange ? '<th class="numeric">额度变化</th>' : ""}<th>证据</th><th>接口状态</th></tr>`
+  put("#ledger", `<table class="ledger"><thead>${head}</thead><tbody>${body}</tbody></table>${truncated}`)
 }
 
 function renderHistory(state) {
   const rows = historyRows(state)
   const items = filteredRecords(rows, "history", "outcome")
   const shown = items.slice(0, 300)
-  put("#history-count", `${shown.length} / ${items.length} 条${historyExtra.length ? " · 含已加载的扩展记录" : ""}${historyDone ? " · 已加载全部" : ""}`)
-  put("#history", shown.length
-    ? shown.map((h) => `<div class="history-item">${statusBadge(h.outcome)} <small>${esc(fmtTime(h.timestamp))} · ${esc(siteName(h.siteId))} · ${esc(h.reason || "")}</small> <span>${esc(h.message || "")}</span></div>`).join("")
+  const groups = groupSimilar(shown, (h) => `${h.siteId}|${h.outcome}|${h.message || h.reason || ""}`)
+  const merged = shown.length - groups.length
+  put("#history-count", `${shown.length} / ${items.length} 条${merged > 0 ? ` · 合并 ${merged} 条重复` : ""}${historyExtra.length ? " · 含扩展记录" : ""}${historyDone ? " · 已加载全部" : ""}`)
+  put("#history", groups.length
+    ? groups.map((g) => {
+      const h = g.rows[0]
+      return `<div class="history-item">${statusBadge(h.outcome)}${repeatBadge(g.rows.length)} <small>${esc(fmtTime(h.timestamp))} · ${esc(siteName(h.siteId))} · ${esc(h.reason || "")}</small> <span>${esc(h.message || "")}</span></div>`
+    }).join("")
     : `<p class="hint">暂无执行历史。</p>`)
-  if ($("#events")) $("#events").textContent = (state.events || []).map((e) => `${e.at}  ${e.type}  ${e.siteId || ""} ${e.accountId || ""} ${e.outcome || ""} ${e.message || ""}`).join("\n")
+  renderEvents(state.events)
 }
 
 // 数据指纹：账号资料 + 相关 history/ledger 规模与最新时间；无变化不重绘，轮询不再丢焦点。
@@ -692,7 +730,7 @@ async function render() {
     }
     if ($("#stats")) {
       for (const id of ["#stats", "#trend", "#balance-summary", "#todos", "#anomalies", "#sites", "#detail", "#accounts", "#ledger", "#history"]) put(id, empty("数据尚未连接", "本地服务暂时不可用，请稍后刷新。"))
-      if ($("#events")) $("#events").textContent = ""
+      renderEvents([])
       if ($("#refresh-note")) $("#refresh-note").textContent = `同步失败：${error.message}`
     }
     throw error
