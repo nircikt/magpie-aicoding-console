@@ -103,6 +103,15 @@ test("exhausted and missing-access candidates are ignored", async () => {
   assert.deepEqual((await adapter.preview()).accounts, [])
 })
 
+test("expired access token with a valid refresh token is still previewed", async () => {
+  const adapter = makeAdapter([
+    omniai({ auth_token: tokenFor(11), refresh_token: "rt-still-valid-123", token_expires_at: "1000", auth_user: JSON.stringify({ id: 11 }) }),
+  ])
+  const { accounts } = await adapter.preview()
+  assert.equal(accounts.length, 1)
+  assert.equal(accounts[0].preview.credentialKind, "refresh")
+})
+
 test("preview requires explicit selection and valid fresh scanId", async () => {
   const store = memoryStore()
   const adapter = makeAdapter([omniai({ auth_token: tokenFor(3), auth_user: JSON.stringify({ id: 3 }) })], { store })

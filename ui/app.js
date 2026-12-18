@@ -1153,8 +1153,14 @@ async function takeoverBrowser() {
   setBusy(true)
   try {
     const result = await api("/api/browser-accounts/takeover", { method: "POST", body: JSON.stringify({}) })
-    put("#browser-preview-list", `<p class="notice ok">${esc(result.message)} 已复制：${esc((result.copied || []).join("、"))}。点“启动调试浏览器”即可；以后用桌面“Google Chrome 调试版”打开，登录态会保留。</p>`)
-    toast("Chrome 登录态已接管", "ok")
+    if (result.preview) {
+      browserPreview = result.preview
+      renderBrowserPreview()
+      toast(result.message || "Chrome 登录态已接管", "ok")
+    } else {
+      put("#browser-preview-list", `<p class="notice ok">${esc(result.message)} 已复制：${esc((result.copied || []).join("、"))}。</p>`)
+      toast("Chrome 登录态已接管", "ok")
+    }
   } catch (error) {
     put("#browser-preview-list", `<p class="notice bad">接管失败：${esc(error.message)}</p>`)
   } finally { setBusy(false) }
