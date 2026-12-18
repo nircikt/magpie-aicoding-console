@@ -1,6 +1,6 @@
 # AI管理站
 
-magpie **page 插件**（不是 provider）。一个本地管理页面，集中管理 AI Coding 福利站点的账号、签到、额度与执行记录。当前版本 `2.1.3`。
+magpie **page 插件**（不是 provider）。一个本地管理页面，集中管理 AI Coding 福利站点的账号、签到、额度与执行记录。当前版本 `2.1.4`。
 
 ## 架构
 - `page/index.html` + `page/boot.js`：沙箱带路页，只通过 `window.magpie.service()` 跳到插件自托管服务，不直连网关、不含内联脚本。
@@ -21,10 +21,10 @@ magpie **page 插件**（不是 provider）。一个本地管理页面，集中�
 UI 设计参照了 [whyour/qinglong](https://github.com/whyour/qinglong)（任务/环境变量/日志分层）、[louislam/uptime-kuma](https://github.com/louislam/uptime-kuma)（心跳条与状态色）、[dani-garcia/vaultwarden](https://github.com/dani-garcia/vaultwarden)（搜索、分组、凭据不回显），但实现完全本地、无外部资源依赖。
 
 ## 站点与自动化能力
-- `supported-server`（按站点与凭据类型执行）：AnyRouter（New API）；OmniAi / 星驰API / ChatflowsAI / 轻享AI / AI福利站 / 贾维斯（Sub2API 变体）；AgentRouter（密码重登签到，开启 Turnstile 时只能手动；浏览器访问令牌仅查余额）。
-- `manual-only`：KEY RUO（Telegram Bot）。
+- `supported-server`（按站点与凭据类型执行）：AnyRouter / OpenAstra / API.CN.COM / FreeGG（New API）；OmniAi / 星驰API / ChatflowsAI / 轻享AI / AI福利站 / 贾维斯（Sub2API 变体）；AgentRouter（密码重登签到，开启 Turnstile 时只能手动；浏览器访问令牌仅查余额）；Sean AI（Cookie 会话，`/api/auth/me` + `/api/user/signin`）。
+- `manual-only`：KEY RUO（Telegram Bot）、ChatAnywhere（站点未提供公开签到接口，需在浏览器控制台手动领取）。
 
-站点注册表当前有以上 9 个站点，其中 8 个网页站点支持浏览器访问令牌扫描。New API 站点只接受实际非空的 `access_token` / `accessToken`（含 `user` 对象内）；只有网页用户资料或 Cookie 的登录状态不会伪造导入候选。KEY RUO 保持 Telegram 手动操作。
+站点注册表当前有 14 个站点，其中 11 个网页站点支持浏览器访问令牌扫描（新增 OpenAstra / API.CN.COM / FreeGG 三个 New API 站点）。New API 站点只接受实际非空的 `access_token` / `accessToken`（含 `user` 对象内）；只有网页用户资料或 Cookie 的登录状态不会伪造导入候选。KEY RUO 保持 Telegram 手动操作，ChatAnywhere 保持浏览器手动操作。
 
 站点 origin、重置时刻按各站点实测表为准；ChatflowsAI 每日 12:00（北京时间）重置，其余每日 00:00 重置。
 

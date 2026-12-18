@@ -221,11 +221,14 @@ test("public orchestrator supports imported bearer balance and manual checkin in
   assert.equal(check.posted, false)
 })
 
-test("browser support follows registered bearer protocols including all eight supported websites", () => {
+test("browser support follows registered bearer protocols including all supported websites", () => {
   assert.deepEqual(new Set(BROWSER_ACCOUNTS_SUPPORTED_SITES), new Set([
     "anyrouter", "omniai", "xingchi", "chatflows", "agentrouter", "qingxiang", "apifuli", "jarvis",
+    "openastra", "apicn", "freegg",
   ]))
   assert.equal(BROWSER_ACCOUNTS_SUPPORTED_SITES.includes("keyruo"), false)
+  assert.equal(BROWSER_ACCOUNTS_SUPPORTED_SITES.includes("chatanywhere"), false)
+  assert.equal(BROWSER_ACCOUNTS_SUPPORTED_SITES.includes("seanai"), false)
   for (const id of BROWSER_ACCOUNTS_SUPPORTED_SITES) {
     const registered = SITES.find((s) => s.id === id)
     assert.ok(registered.authKinds.includes("bearer"))

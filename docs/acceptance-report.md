@@ -80,3 +80,13 @@
 
 ### 发布
 - 版本 `2.1.3`；推送 GitHub 后以该提交 SHA 更新 magpie 插件装机。
+
+---
+
+## v2.1.4 新增五个站点（2026-12-18）
+
+- New API 协议：OpenAstra（`www.openastra.cloud`）、API.CN.COM（`api.cn.com`）、FreeGG（`freegg.app`），均支持 Bearer / Cookie 凭据、浏览器访问令牌扫描、签到与额度查询。
+- Sean AI（`free.supxh.xin`）：专用 `seanai-checkin` 适配器，Cookie 会话 + `GET /api/auth/me` + `POST /api/user/signin`，含 already 短路、probe 只读与领取后额度回读。
+- ChatAnywhere（`chatanywhere.tech`）：站点无公开签到接口，注册为 `manual-only`，点击后在浏览器打开控制台手动领取。
+- 站点数由 9 增至 14，浏览器可导入站点由 8 增至 11；新增 `tests/new-sites.test.mjs` 6 例。
+- 门禁：单测 **384/384**、静态检查 **299/299**、服务冒烟 **24/24**、`git diff --check` 通过。
