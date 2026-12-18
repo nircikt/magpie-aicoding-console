@@ -13,4 +13,6 @@
 
 4. **额度账本为本地估算**：非上游权威账单，仅用于去重与趋势展示。
 
-5. **浏览器登录态直读的覆盖范围**：只读取本机 Chrome/Edge 的 Local Storage，覆盖 OmniAi、星驰API、ChatflowsAI、贾维斯 4 个站点；不读取 Chrome v20 加密 Cookie 与 IndexedDB，也不读密码库。若站点把会话放在 Cookie/IndexedDB，需改用“启动调试浏览器”在目标标签页内读取；AgentRouter、KEY RUO 仍走手动方式。登录态为一次性快照，续期/换设备后需重新读取。
+5. **浏览器登录态直读的覆盖范围**：读取本机 Chrome/Edge 的 Local Storage；对星驰、贾维斯、Chatflows 的 `auth_user` 内嵌 Bearer 做严格白名单提取，Chrome 文件被独占锁定或权限不足时不做卷影副本兜底（lib 无 VSS 实现），而是按 EBUSY/EACCES/EPERM/ENOENT 分类记入扫描统计（busy/permission/missing），并提示完全退出 Chrome 后重试或改用调试浏览器。覆盖 AnyRouter、OmniAi、星驰API、ChatflowsAI、AgentRouter、轻享AI、AI福利站、贾维斯 8 个站点；不读取密码库或把任意 Cookie 猜成令牌。CDP 备用路径同样只读取明确白名单 Local Storage 键。AgentRouter 的浏览器访问令牌仅能查余额，签到需手动退出重登或使用密码路径；KEY RUO 保持 Telegram 手动。登录态为一次性快照，续期/换设备后需重新读取。
+
+6. **受限 iframe 的原生交互限制（已修复）**：magpie 页面沙箱不提供 `allow-modals` / `allow-forms` 时，原生 `confirm` 返回 false、`prompt` 返回 null，原生表单 submit 不触发。删除/分组/标签改用页面内对话框；账号、资料、自动化设置与对话框确认均用普通按钮 click 直接提交，保留 submit 兼容。对话框使用背景 inert 与 Tab 焦点循环，避免确认期间修改选中集合。回归脚本在无这两个 sandbox 权限的真实 Chromium 下逐按钮验证。

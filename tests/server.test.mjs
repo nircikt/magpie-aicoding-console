@@ -78,11 +78,11 @@ test("Host and Origin gates", async (t) => {
 test("state payload has full shape and never exposes secrets", async (t) => {
   const { base, key } = await boot(t)
   const body = JSON.parse((await raw(base, "/api/state", { headers: auth(key) })).body)
-  assert.equal(body.sites.length, 6)
+  assert.equal(body.sites.length, 9)
   assert.deepEqual(body.accounts, [])
   assert.ok(body.settings)
   assert.equal(body.selectedSiteId, "omniai")
-  assert.equal(body.sites.some((s) => s.id === "anyrouter"), false)
+  assert.equal(body.sites.some((s) => s.id === "anyrouter"), true)
   assert.ok(body.today)
   assert.deepEqual(body.quotaLedger, [])
   assert.deepEqual(body.history, [])
@@ -99,16 +99,21 @@ test("body limit and malformed json are controlled errors", async (t) => {
   assert.equal((await raw(base, "/api/nope", { headers: auth(key) })).status, 404)
 })
 
-test("static traversal is blocked and CSP is present", async (t) => {
+test("static traversal is blocked and CSP pins the actual port", async (t) => {
   const { base, home } = await boot(t)
   assert.equal((await raw(base, "/ui/%2e%2e%2flib%2fstore.mjs")).status, 404)
   assert.equal((await raw(base, "/ui/../lib/store.mjs")).status, 404)
   const csp = home.headers["content-security-policy"]
   assert.ok(csp.includes("frame-ancestors"))
   assert.ok(csp.includes("script-src 'self'"))
-  assert.ok(csp.includes("http://127.0.0.1:*"))
+  // CSP 必须钉在真正监听的端口上，不用通配端口把任意本机服务纳入可执行来源。
+  const port = new URL(base).port
+  assert.ok(csp.includes(`http://127.0.0.1:${port}`))
+  assert.equal(csp.includes("http://127.0.0.1:*"), false)
   assert.ok(csp.includes("connect-src 'self'"))
   assert.equal(home.headers["x-content-type-options"], "nosniff")
+  const asset = await raw(base, "/ui/app.js")
+  assert.ok(asset.headers["content-security-policy"].includes(`http://127.0.0.1:${port}`))
 })
 
 test("account CRUD keeps secret out of API and state file", async (t) => {
@@ -185,23 +190,18 @@ test("OmniAi Sub2API checkin refreshes credentials and persists result/ledger/co
   assert.deepEqual(persisted.sites.omniai.quotaRecords, ledger.records)
 })
 
-test("removed AnyRouter selection falls back to OmniAi and its API routes reject use", async (t) => {
+test("registered AnyRouter selection persists and its site routes resolve", async (t) => {
   const record = []
   const { base, key, dir } = await boot(t, { fetchImpl: scriptedFetch([], { record }) })
   writeFileSync(join(dir, "aicoding-console-state.json"), JSON.stringify({ version: 2, selectedSiteId: "anyrouter" }), "utf8")
   const state = JSON.parse((await raw(base, "/api/state", { headers: auth(key) })).body)
-  assert.equal(state.selectedSiteId, "omniai")
+  assert.equal(state.selectedSiteId, "anyrouter")
   const sites = JSON.parse((await raw(base, "/api/sites", { headers: auth(key) })).body).sites
-  assert.equal(sites.some((s) => s.id === "anyrouter"), false)
-  assert.equal((await raw(base, "/api/sites/anyrouter", { headers: auth(key) })).status, 404)
-  assert.equal((await raw(base, "/api/sites/anyrouter/select", { method: "POST", headers: auth(key) })).status, 400)
-  for (const path of ["/api/accounts", "/api/checkin", "/api/balance", "/api/open"]) {
-    const res = await raw(base, path, { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: JSON.stringify({ siteId: "anyrouter", credential: { kind: "bearer", value: "REMOVED_SITE_TOKEN" } }) })
-    assert.equal(res.status, 400, path)
-    assert.equal(JSON.parse(res.body).error, "unknown siteId", path)
-  }
-  assert.deepEqual(record, [], "removed site must never reach upstream")
-  assert.equal(JSON.parse((await raw(base, "/api/state", { headers: auth(key) })).body).selectedSiteId, "omniai")
+  assert.equal(sites.some((s) => s.id === "anyrouter"), true)
+  assert.equal((await raw(base, "/api/sites/anyrouter", { headers: auth(key) })).status, 200)
+  const moved = await raw(base, "/api/sites/xingchi/select", { method: "POST", headers: auth(key) })
+  assert.equal(moved.status, 200)
+  assert.deepEqual(record, [], "site metadata routes must never reach upstream")
 })
 
 test("open endpoint only allows registered site origins", async (t) => {

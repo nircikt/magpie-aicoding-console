@@ -65,7 +65,13 @@ test("without login cookie, rejected self/log cannot turn login into check-in su
   assert.equal(result.outcome, "failure")
   assert.equal(result.balanceFresh, false)
   assert.notEqual(result.serverCheckedIn, true)
-  assert.equal(claims.get(result.claimKey), null)
+  // login POST 已经派发，不能再释放占位；奖励未证实，收口为 unknown 而不是 success。
+  const record = claims.get(result.claimKey)
+  assert.ok(record, "posted claim must be retained")
+  assert.equal(record.status, "unknown")
+  assert.equal(record.phase, "posted")
+  assert.equal(result.ambiguous, true)
+  assert.equal(result.doNotRetry, true)
   assert.ok(fixture.calls.filter((c) => ["/api/user/self", "/api/log/self"].includes(c.path)).every((c) => c.cookie === ""))
 })
 

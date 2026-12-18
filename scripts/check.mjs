@@ -26,14 +26,14 @@ check(Buffer.from((pkg.magpie.icon ?? "").split(",")[1] ?? "", "base64").toStrin
 
 // 协议注册表覆盖全部站点；手动/仅额度站点不得被当作可自动。
 const AUTOMATABLE = new Set(["supported-server", "experimental"])
-check(SITES.length === 6, "6 sites")
-check(new Set(SITES.map((s) => s.id)).size === 6, "unique site ids")
+check(SITES.length === 9, "9 sites")
+check(new Set(SITES.map((s) => s.id)).size === 9, "unique site ids")
 for (const site of SITES) {
   check(PROTOCOL_IDS.includes(site.protocol), `protocol registered: ${site.id} -> ${site.protocol}`)
   check(["supported-server", "experimental", "manual-only", "balance-only"].includes(site.capability), `capability valid: ${site.id}`)
 }
 check(SITES.find((s) => s.id === "keyruo").capability === "manual-only", "telegram site is manual-only")
-check(!SITES.some((s) => ["anyrouter", "codearts", "stepcode", "codebuddy-cn", "minimax", "zcode", "qingxiang", "apifuli"].includes(s.id)), "removed sites are not registered")
+check(!SITES.some((s) => ["codearts", "stepcode", "codebuddy-cn", "minimax", "zcode"].includes(s.id)), "removed sites are not registered")
 check(SITES.find((s) => s.id === "chatflows").resetHour === 12, "chatflows resets at 12:00")
 
 // 结果枚举包含取消/手动/歧义相关状态。

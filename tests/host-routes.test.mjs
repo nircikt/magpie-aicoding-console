@@ -108,7 +108,8 @@ test("POST /api/balance follows freshly rotated host access; expired host access
   const record = []
   const now = fixedNow()
   const fetchImpl = scriptedFetch([
-    { method: "GET", includes: "/api/v1/auth/me", body: { code: 0, username: "host-user", balance: 1.5, data: { id: 42, username: "host-user", balance: 1.5 } } },
+    // 归属守卫要求上游返回的账号与保存的 User ID 一致；这里用与 fixture 相同的 uid=1。
+    { method: "GET", includes: "/api/v1/auth/me", body: { code: 0, username: "host-user", balance: 1.5, data: { id: "1", username: "host-user", balance: 1.5 } } },
   ], { record })
   const context = await boot(t, { readHostAccounts: async () => source, fetchImpl, now })
   bootCleanup(t, context)
@@ -124,7 +125,7 @@ test("POST /api/balance follows freshly rotated host access; expired host access
   const body = JSON.parse(fresh.body)
   assert.equal(body.summary.outcome, "ok")
   assert.equal(body.results[0].outcome, "ready")
-  assert.equal(body.results[0].account.id, "42")
+  assert.equal(body.results[0].account.id, "1")
   assert.equal(body.results[0].balanceQuota, 750000)
   assert.equal(record.length, 1)
   assert.equal(record[0].method, "GET")

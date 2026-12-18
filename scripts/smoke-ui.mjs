@@ -56,7 +56,7 @@ try {
   check("state 含站点", Array.isArray(body.sites) && body.sites.length >= 6, `sites=${body.sites?.length}`)
   check("state 含账号数组", Array.isArray(body.accounts))
   check("state 含 quotaLedger/history", Array.isArray(body.quotaLedger) && Array.isArray(body.history))
-  check("state 不含凭据字段", !JSON.stringify(body).match(/"secret"|"refreshToken"|"accessToken"|"cookie"/), "出现疑似凭据键")
+  check("state 不含凭据字段", !/"(?:secret|refreshToken|accessToken|cookie)"\s*:/.test(JSON.stringify(body)))
 
   const created = await fetch(`${base}/api/accounts`, {
     method: "POST",

@@ -30,6 +30,8 @@ let current = null
 let busy = false
 let reloadingForFreshKey = false
 let savingAccount = false
+let savingSettings = false
+let savingEdit = false
 let accountDirty = false
 let settingsDirty = false
 let editingId = null
@@ -42,10 +44,20 @@ let quickFilter = "all"
 let facetGroup = ""
 let facetTag = ""
 let historyExtra = []
+let historyDone = false
 let drawerId = null
+let drawerFingerprint = null
 let cmdIndex = 0
 let cmdItems = []
 let schedulerInfo = null
+let schedulerError = null
+let actionResolve = null
+let editDirty = false
+let renderSeq = 0
+let firstPaintDone = false
+const stalePanels = new Set()
+const modalStack = []
+let viewCache = { state: null, balances: null, lastHistory: null }
 const selectedAccounts = new Set()
 const OUTCOMES = { success: "签到成功", already: "已签到", ok: "正常", ready: "可用", idle: "尚未执行", inactive: "未启用", cancelled: "已取消", quota_exhausted: "额度用尽", disabled: "已停用", manual_required: "需手动完成", login_required: "需重新登录", failed: "失败", error: "错误", unsupported: "暂不支持", increased: "额度增加", confirmed: "服务端已确认", unknown: "证据不足", pending: "待复核", unconfirmed: "未确认", balance: "余额检查" }
 const outcomeLabel = (v) => OUTCOMES[v] || v || "尚未执行"
@@ -100,18 +112,35 @@ function expiryBadge(a) {
   return ""
 }
 
+// 单趟取每账号最新记录：时间戳更大者胜，平局保留原序首条（与稳定降序排序后取首条等价），不再全量排序。
 function latestBalances(state) {
   const latest = new Map()
-  for (const r of [...(state.quotaLedger || [])].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))) {
+  for (const r of state?.quotaLedger || []) {
     const id = r.account?.id || r.accountId
-    if (id && !latest.has(`${r.siteId}:${id}`)) latest.set(`${r.siteId}:${id}`, r)
+    if (!id) continue
+    const key = `${r.siteId}:${id}`
+    const prev = latest.get(key)
+    if (!prev || (r.timestamp || 0) > (prev.timestamp || 0)) latest.set(key, r)
   }
   return latest
 }
-function balanceOf(a, state = current) { return latestBalances(state).get(`${a.siteId}:${a.id}`)?.afterQuota }
-function lastHistoryOf(a, state = current) {
-  return (state?.history || []).find((h) => h.accountId === a.id || h.account?.id === a.id) || null
+function lastHistoryMap(state) {
+  const map = new Map()
+  for (const h of state?.history || []) {
+    for (const id of new Set([h.accountId, h.account?.id])) {
+      if (id && !map.has(id)) map.set(id, h)
+    }
+  }
+  return map
 }
+// 同一 state 对象只算一次余额与最近历史，整轮渲染贯穿复用；新 state 到达时自动失效。
+function viewOf(state) {
+  if (!state) return { balances: new Map(), lastHistory: new Map() }
+  if (viewCache.state !== state) viewCache = { state, balances: latestBalances(state), lastHistory: lastHistoryMap(state) }
+  return viewCache
+}
+function balanceOf(a, state = current) { return viewOf(state).balances.get(`${a.siteId}:${a.id}`)?.afterQuota }
+function lastHistoryOf(a, state = current) { return viewOf(state).lastHistory.get(a.id) || null }
 function quickMatch(id, a, state = current) {
   if (id === "pending") return a.enabled !== false && !completionOf(a, state)
   if (id === "expiring") { const e = expiryOf(a); return Boolean(e) && e.level !== "later" }
@@ -131,19 +160,24 @@ function sortValue(a, state) {
 function filteredAccounts(state = current) {
   if (!state) return []
   const query = valueOf("#account-search").trim().toLowerCase()
-  const rows = state.accounts.filter((a) => (!valueOf("#account-site") || a.siteId === valueOf("#account-site"))
-    && (!valueOf("#account-source") || sourceOf(a) === valueOf("#account-source"))
-    && (!valueOf("#account-enabled") || String(a.enabled !== false) === valueOf("#account-enabled"))
+  const siteFilter = valueOf("#account-site")
+  const sourceFilter = valueOf("#account-source")
+  const enabledFilter = valueOf("#account-enabled")
+  const rows = state.accounts.filter((a) => (!siteFilter || a.siteId === siteFilter)
+    && (!sourceFilter || sourceOf(a) === sourceFilter)
+    && (!enabledFilter || String(a.enabled !== false) === enabledFilter)
     && (!facetGroup || a.group === facetGroup)
     && (!facetTag || (a.tags || []).includes(facetTag))
     && quickMatch(quickFilter, a, state)
     && (!query || [a.label, a.siteId, siteName(a.siteId), a.group, a.note, ...(a.tags || [])].join(" ").toLowerCase().includes(query)))
-  return rows.sort((a, b) => {
-    const va = sortValue(a, state)
-    const vb = sortValue(b, state)
+  // 先算排序键再比较（decorate-sort-undecorate）：余额键不再于比较器内反复重建账本索引。
+  const decorated = rows.map((a) => ({ a, key: sortValue(a, state) }))
+  decorated.sort((x, y) => {
+    const va = x.key, vb = y.key
     if (typeof va === "number" && typeof vb === "number") return (va - vb) * sortDir
-    return String(va).localeCompare(String(vb), "zh-CN") * sortDir
+    return String(va).localeCompare(String(vb), "zh-CN", { numeric: true }) * sortDir
   })
+  return decorated.map((d) => d.a)
 }
 function filteredRecords(rows, prefix, statusKey) {
   const q = valueOf(`#${prefix}-search`).trim().toLowerCase()
@@ -156,24 +190,42 @@ function historyRows(state = current) {
   return [...base, ...historyExtra.filter((h) => !seen.has(historyKey(h)))]
 }
 
+const WRITE_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"])
+const KEY_RELOAD_GAP_MS = 60000
+function allowKeyReload() {
+  // 宿主重启后旧密钥必 401：60 秒内只自动重载一次，持续 401 时改显式提示，避免无限刷新环。
+  try {
+    const last = Number(sessionStorage.getItem("aicoding-console.keyReloadAt") || 0)
+    if (Number.isFinite(last) && last > 0 && Date.now() - last < KEY_RELOAD_GAP_MS) return false
+    sessionStorage.setItem("aicoding-console.keyReloadAt", String(Date.now()))
+    return true
+  } catch { return !reloadingForFreshKey }
+}
 async function api(path, init = {}) {
   if (!key) throw new Error("页面缺少访问密钥，请从 magpie 重新打开 AI管理站。")
   // 相对 baseURI 解析，兼容宿主反代前缀与带查询串的根地址。
   const url = new URL(path.replace(/^\/+/, ""), document.baseURI).href
-  let res
+  const method = String(init.method || "GET").toUpperCase()
+  const timeoutMs = WRITE_METHODS.has(method) ? 45000 : 15000
+  const controller = typeof AbortController === "function" ? new AbortController() : null
+  const timer = controller ? setTimeout(() => { try { controller.abort() } catch {} }, timeoutMs) : null
+  let res, text
   try {
-    res = await fetch(url, { ...init, headers: { "content-type": "application/json", "x-acb-key": key, ...(init.headers || {}) } })
+    res = await fetch(url, { ...init, signal: controller ? controller.signal : init.signal, headers: { "content-type": "application/json", "x-acb-key": key, ...(init.headers || {}) } })
+    text = await res.text()
   } catch (error) {
+    if (controller?.signal?.aborted) throw new Error(`本地服务响应超时（${timeoutMs / 1000} 秒）：${method} ${path}`)
     throw new Error("无法连接本地管理服务：" + (error?.message || error))
-  }
-  const text = await res.text()
+  } finally { if (timer !== null) clearTimeout(timer) }
   let body = null
   try { body = text ? JSON.parse(text) : {} } catch { body = null }
-  if (res.status === 401 && !reloadingForFreshKey) {
-    // 宿主重启后页面持有的旧密钥会 401：自动重载一次拿新密钥，避免整页空白。
-    reloadingForFreshKey = true
-    try { location.reload() } catch {}
-    throw new Error("访问密钥已轮换，正在重新载入页面…")
+  if (res.status === 401) {
+    if (!reloadingForFreshKey && allowKeyReload()) {
+      reloadingForFreshKey = true
+      try { location.reload() } catch {}
+      throw new Error("访问密钥已轮换，正在重新载入页面…")
+    }
+    throw new Error("密钥失效，请从 magpie 重新打开 AI管理站；可点击「刷新」手动重试。")
   }
   if (!res.ok) throw new Error(body?.error || `HTTP ${res.status}`)
   if (body === null) throw new Error("服务返回了非 JSON 响应")
@@ -202,10 +254,18 @@ function toast(text, kind = "info") {
   }
 }
 
-function fatal(message) {
+function fatal(message, kind = "service") {
   const el = $("#boot-error")
-  if (el) { el.textContent = "本地管理服务异常：" + message; el.hidden = false }
+  if (el) { el.textContent = (kind === "script" ? "页面脚本异常：" : "本地管理服务异常：") + message; el.hidden = false }
   toast(message, "bad")
+}
+
+// 连接指示灯：随每次同步成败更新，断连不再常绿。
+function renderConnection(ok) {
+  const dot = $("#live-dot")
+  if (dot) dot.className = "live-dot" + (ok === true ? "" : ok === false ? " bad" : " unknown")
+  const text = $("#live-text")
+  if (text) text.textContent = ok === true ? "本地服务已连接" : ok === false ? "本地服务连接中断" : "正在连接本地服务…"
 }
 
 function statusBadge(outcome) {
@@ -267,7 +327,7 @@ function renderStats(state) {
     ["凭据将到期", expiring, "7 天内到期或已过期"],
     ["最近异常", exceptions.length, `当前保留 ${exceptions.length} 条异常`],
   ].map(([name, value, note]) => `<div class="stat"><span>${esc(name)}</span><b>${esc(value)}</b><small>${esc(note)}</small></div>`).join(""))
-  const latest = [...latestBalances(state).values()].filter((r) => state.accounts.some((a) => a.siteId === r.siteId && a.id === (r.account?.id || r.accountId)))
+  const latest = [...viewOf(state).balances.values()].filter((r) => state.accounts.some((a) => a.siteId === r.siteId && a.id === (r.account?.id || r.accountId)))
   const known = latest.filter((r) => Number.isFinite(r.afterQuota))
   put("#balance-summary", `<div class="balance-total">${known.length ? esc(fmtQuota(known.reduce((sum, r) => sum + r.afterQuota, 0))) : "—"}</div><p>${known.length} / ${state.accounts.length} 个账号有余额快照</p><p class="hint">原始额度按 500,000 = $1 换算。仅每账号最新记录，非历史累加；不同站点额度不可互通。</p>${known.slice(0, 4).map((r) => `<div class="summary-row"><span>${esc(siteName(r.siteId))}</span><b>${esc(fmtQuota(r.afterQuota))}</b></div>`).join("")}`)
   put("#todos", pending.length ? pending.slice(0, 6).map((a) => `<div class="summary-row"><div><b>${esc(a.label)}</b><small>${esc(siteName(a.siteId))} · ${a.hasSecret ? "待执行验证" : "需要登录凭据"}</small></div><button type="button" data-quick-checkin="${esc(a.id)}">签到</button></div>`).join("") : empty(state.accounts.length ? "今日没有待办" : "先添加一个账号", "已停用账号不会计入待办。"))
@@ -317,6 +377,10 @@ function renderSites(state) {
       ${heartbeat(s, state)}
     </button>`
   }).join(""))
+}
+
+// 账号表单的站点下拉属于账号面板：站点面板隐藏时也要随账号面板渲染。
+function renderSiteSelect(state) {
   const select = $("#site")
   if (select) {
     const previous = select.value
@@ -363,7 +427,8 @@ function renderDetail(state) {
 
 function sortHeader(field, label, numeric = false) {
   const active = sortKey === field
-  return `<th scope="col"${numeric ? ' class="numeric"' : ""}><button type="button" class="sort${active ? " active" : ""}" data-sort="${field}" aria-label="按${esc(label)}排序">${esc(label)}${active ? (sortDir > 0 ? " ▲" : " ▼") : ""}</button></th>`
+  const ariaSort = active ? (sortDir > 0 ? "ascending" : "descending") : "none"
+  return `<th scope="col" aria-sort="${ariaSort}"${numeric ? ' class="numeric"' : ""}><button type="button" class="sort${active ? " active" : ""}" data-sort="${field}" aria-label="按${esc(label)}排序">${esc(label)}${active ? (sortDir > 0 ? " ▲" : " ▼") : ""}</button></th>`
 }
 
 function renderAccounts(state) {
@@ -372,15 +437,15 @@ function renderAccounts(state) {
   put("#accounts-count", `${rows.length} / ${state.accounts.length} 个账号`)
   put("#accounts", rows.length ? `<table class="account-table"><thead><tr><th scope="col">选择</th>${sortHeader("label", "账号 / 分组")}${sortHeader("site", "站点 / 来源")}${sortHeader("balance", "最新余额", true)}${sortHeader("expiry", "状态与最近验证")}<th scope="col">操作</th></tr></thead><tbody>${rows.map((a) => {
     const last = lastHistoryOf(a, state)
-    const quota = latestBalances(state).get(`${a.siteId}:${a.id}`)
+    const quota = viewOf(state).balances.get(`${a.siteId}:${a.id}`)
     return `<tr><td><input type="checkbox" data-select-account="${esc(a.id)}" aria-label="选择 ${esc(a.label)}" ${selectedAccounts.has(a.id) ? "checked" : ""}></td>
-      <td><b>${esc(a.label)}</b><small>${esc(a.group || "未分组")}</small><div class="tags">${(a.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>${a.note ? `<small title="${esc(a.note)}">${esc(a.note)}</small>` : ""}</td>
+      <td><b class="cell-label" title="${esc(a.label)}">${esc(a.label)}</b><small>${esc(a.group || "未分组")}</small><div class="tags">${(a.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>${a.note ? `<small class="cell-note" title="${esc(a.note)}">${esc(a.note)}</small>` : ""}</td>
       <td>${esc(siteName(a.siteId))}<small>${esc(sourceLabel(a))} · ${esc(a.credentialKind)}</small></td>
       <td class="numeric">${esc(fmtQuota(quota?.afterQuota))}<small>${quota ? esc(fmtTime(quota.timestamp)) : "尚未检查"}</small></td>
       <td><span class="badge ${a.enabled !== false ? "ok" : "info"}">${a.enabled !== false ? "启用" : "停用"}</span> ${completionOf(a, state) ? '<span class="badge ok">今日完成</span>' : ""} ${expiryBadge(a)}<small>${a.hasSecret ? "凭据已保存，非登录证明" : "无可用凭据"}</small><small>${last ? `${esc(outcomeLabel(last.outcome))} · ${esc(fmtTime(last.timestamp))}` : quota ? `余额最近验证 · ${esc(fmtTime(quota.timestamp))}` : "尚未验证登录"}</small></td>
       <td><div class="row-actions"><button type="button" data-drawer-account="${esc(a.id)}">详情</button><button type="button" data-account-balance="${esc(a.id)}">余额</button><button type="button" data-account-checkin="${esc(a.id)}">签到</button><button type="button" data-account-toggle="${esc(a.id)}">${a.enabled !== false ? "停用" : "启用"}</button><button type="button" data-account-edit="${esc(a.id)}">编辑</button><button type="button" data-del="${esc(a.id)}" class="danger">删除</button></div></td></tr>`
   }).join("")}</tbody></table>` : empty(state.accounts.length ? "没有匹配的账号" : "还没有账号", state.accounts.length ? "调整搜索、快捷筛选或分组标签条件。" : "在下方手动添加，或先预览宿主与浏览器登录态。"))
-  updateSelection()
+  updateSelection(rows)
 }
 
 function renderQuickFilters(state) {
@@ -429,7 +494,8 @@ function renderSchedulerDetail(state) {
     const d = info.sites?.[s.id] || {}
     return `<div class="summary-row"><div><b>${esc(s.name)}</b><small>下次 ${d.nextAt ? esc(fmtTime(d.nextAt)) : "未安排"} · 重试 ${d.retryAt ? esc(fmtTime(d.retryAt)) : "—"} · 复核 ${d.reviewAt ? esc(fmtTime(d.reviewAt)) : "—"}</small></div>${statusBadge(s.lastResult?.outcome)}</div>`
   }).join("")
-  put("#scheduler-detail", `<div class="summary-row"><div><b>${info.running || state.running ? "调度执行中" : "调度空闲"}</b><small>${schedulerInfo ? "已从 /api/scheduler 读取实时状态" : "点击「立即运行调度」可拉取实时状态"}</small></div></div>${rows}`)
+  const sourceNote = schedulerError ? `实时状态读取失败：${esc(schedulerError)}；可点「立即运行调度」重试` : schedulerInfo ? "已从 /api/scheduler 读取实时状态" : "点击「立即运行调度」可拉取实时状态"
+  put("#scheduler-detail", `<div class="summary-row"><div><b>${info.running || state.running ? "调度执行中" : "调度空闲"}</b><small>${sourceNote}</small></div></div>${rows}`)
 }
 
 function renderLedger(state) {
@@ -438,7 +504,8 @@ function renderLedger(state) {
   const total = changes.reduce((sum, v) => sum + v, 0)
   put("#ledger-summary", `<div><span>记录数</span><b>${rows.length}</b></div><div class="${total > 0 ? "up" : total < 0 ? "down" : ""}"><span>额度变化合计</span><b>${rows.length ? esc(fmtChange(total)) : "—"}</b></div><div><span>有变化记录</span><b>${changes.filter((v) => v !== 0).length}</b></div><div><span>站点</span><b>${new Set(rows.map((r) => r.siteId)).size}</b></div>`)
   if (!rows.length) { put("#ledger", '<p class="hint">暂无额度记录。签到成功或刷新额度后会出现签到前后余额与证据。</p>'); return }
-  const body = rows.slice(0, 300).map((r) => {
+  const shown = rows.slice(0, 300)
+  const body = shown.map((r) => {
     const ev = evidenceOf(r)
     return `<tr>
       <td>${esc(r.day)}</td><td>${esc(siteName(r.siteId))}</td><td>${esc(r.account?.username || r.account?.id || "—")}</td>
@@ -447,26 +514,45 @@ function renderLedger(state) {
       <td>${esc(outcomeLabel(r.apiStatus))}</td>
     </tr>`
   }).join("")
-  put("#ledger", `<table class="ledger"><thead><tr><th>周期</th><th>站点</th><th>账号</th><th class="numeric">签到前</th><th class="numeric">签到后</th><th class="numeric">额度变化</th><th>证据</th><th>接口状态</th></tr></thead><tbody>${body}</tbody></table>`)
+  const truncated = rows.length > shown.length ? `<p class="hint">仅显示前 ${shown.length} 条（共 ${rows.length} 条）；用筛选缩小范围，或导出 CSV 查看全部筛选结果。</p>` : ""
+  put("#ledger", `<table class="ledger"><thead><tr><th>周期</th><th>站点</th><th>账号</th><th class="numeric">签到前</th><th class="numeric">签到后</th><th class="numeric">额度变化</th><th>证据</th><th>接口状态</th></tr></thead><tbody>${body}</tbody></table>${truncated}`)
 }
 
 function renderHistory(state) {
   const rows = historyRows(state)
   const items = filteredRecords(rows, "history", "outcome")
   const shown = items.slice(0, 300)
-  put("#history-count", `${shown.length} / ${items.length} 条${historyExtra.length ? " · 含已加载的扩展记录" : ""}`)
+  put("#history-count", `${shown.length} / ${items.length} 条${historyExtra.length ? " · 含已加载的扩展记录" : ""}${historyDone ? " · 已加载全部" : ""}`)
   put("#history", shown.length
     ? shown.map((h) => `<div class="history-item">${statusBadge(h.outcome)} <small>${esc(fmtTime(h.timestamp))} · ${esc(siteName(h.siteId))} · ${esc(h.reason || "")}</small> <span>${esc(h.message || "")}</span></div>`).join("")
     : `<p class="hint">暂无执行历史。</p>`)
   if ($("#events")) $("#events").textContent = (state.events || []).map((e) => `${e.at}  ${e.type}  ${e.siteId || ""} ${e.accountId || ""} ${e.outcome || ""} ${e.message || ""}`).join("\n")
 }
 
+// 数据指纹：账号资料 + 相关 history/ledger 规模与最新时间；无变化不重绘，轮询不再丢焦点。
+function drawerFingerprintOf(a, state) {
+  const hist = (state.history || []).filter((h) => h.accountId === a.id || h.account?.id === a.id)
+  const ledger = (state.quotaLedger || []).filter((r) => (r.account?.id || r.accountId) === a.id)
+  const quota = viewOf(state).balances.get(`${a.siteId}:${a.id}`)
+  return JSON.stringify([a.updatedAt, a.enabled !== false, a.label, a.group, a.tags || [], a.note, a.hasSecret,
+    a.credentialExpiresAt, a.credentialUpdatedAt, siteById(state, a.siteId)?.completed?.[a.id] || "",
+    hist.length, ledger.length, hist[0]?.timestamp || 0, ledger[0]?.timestamp || ledger[0]?.updatedAt || 0,
+    quota?.afterQuota ?? null, quota?.timestamp || 0])
+}
 function renderDrawer(state) {
   if (!drawerId || !$("#drawer-body")) return
   const a = state?.accounts.find((x) => x.id === drawerId)
   if (!a) { closeDrawer(); return }
+  const title = $("#drawer-title")
+  if (title) title.textContent = `${a.label || a.id} · ${siteName(a.siteId)}`
+  const fingerprint = drawerFingerprintOf(a, state)
+  if (fingerprint === drawerFingerprint) return
+  drawerFingerprint = fingerprint
+  const active = document.activeElement
+  const activeAct = active?.dataset?.drawerAct || ""
+  const activeId = active?.dataset?.id || ""
   const site = siteById(state, a.siteId)
-  const quota = latestBalances(state).get(`${a.siteId}:${a.id}`)
+  const quota = viewOf(state).balances.get(`${a.siteId}:${a.id}`)
   const e = expiryOf(a)
   const records = (state.history || []).filter((h) => h.accountId === a.id || h.account?.id === a.id).slice(0, 8)
   const ledger = (state.quotaLedger || []).filter((r) => (r.account?.id || r.accountId) === a.id).slice(0, 5)
@@ -494,30 +580,54 @@ function renderDrawer(state) {
       <button type="button" data-drawer-act="toggle" data-id="${esc(a.id)}">${a.enabled !== false ? "停用" : "启用"}</button>
       <button type="button" class="danger" data-drawer-act="delete" data-id="${esc(a.id)}">删除</button>
     </div></div>`)
+  // 必须重绘时把焦点归还到同一操作按钮，避免 activeElement 掉回 body。
+  if (activeAct) {
+    const match = $$("#account-drawer [data-drawer-act]").find((el) => el.dataset.drawerAct === activeAct && el.dataset.id === activeId)
+    try { match?.focus() } catch {}
+  }
+}
+
+function renderPanel(name, state) {
+  if (!state) return
+  if (name === "overview") { renderStats(state); renderExpiry(state) }
+  else if (name === "accounts") { renderQuickFilters(state); renderFacets(state); renderAccounts(state); renderSiteSelect(state) }
+  else if (name === "sites") { renderSites(state); renderDetail(state) }
+  else if (name === "ledger") renderLedger(state)
+  else if (name === "history") renderHistory(state)
+  else if (name === "settings") { renderSettings(state); renderSchedulerDetail(state) }
 }
 
 function renderAll(state) {
   renderFilters(state)
-  renderStats(state)
-  renderExpiry(state)
   renderSchedulerPill(state)
-  renderSites(state)
-  renderDetail(state)
-  renderQuickFilters(state)
-  renderFacets(state)
-  renderAccounts(state)
-  renderSettings(state)
-  renderSchedulerDetail(state)
-  renderLedger(state)
-  renderHistory(state)
+  renderConnection(true)
+  // 首帧全量绘制；之后每轮只渲染可见面板，隐藏面板切回时补渲染。
+  const full = !firstPaintDone
+  firstPaintDone = true
+  for (const name of PANELS) {
+    if (full || name === activePanel) { renderPanel(name, state); stalePanels.delete(name) }
+    else stalePanels.add(name)
+  }
   renderDrawer(state)
 }
 
 async function render() {
-  if (!current) for (const id of ["#stats", "#trend", "#balance-summary", "#todos", "#anomalies", "#sites", "#detail", "#accounts", "#ledger", "#history"]) put(id, skeleton())
+  const seq = ++renderSeq
+  if (!current) {
+    renderConnection(null)
+    for (const id of ["#stats", "#trend", "#balance-summary", "#todos", "#anomalies", "#sites", "#detail", "#accounts", "#ledger", "#history"]) put(id, skeleton())
+  }
   let state
   try { state = await api("/api/state") }
   catch (error) {
+    if (seq !== renderSeq) return
+    renderConnection(false)
+    if (current) {
+      // 已有上一帧：保留全部面板，只更新同步状态与提示，网络抖动不清空数据。
+      if ($("#refresh-note")) $("#refresh-note").textContent = `同步失败：${error.message}`
+      toast(error.message, "bad")
+      return
+    }
     if ($("#stats")) {
       for (const id of ["#stats", "#trend", "#balance-summary", "#todos", "#anomalies", "#sites", "#detail", "#accounts", "#ledger", "#history"]) put(id, empty("数据尚未连接", "本地服务暂时不可用，请稍后刷新。"))
       if ($("#events")) $("#events").textContent = ""
@@ -525,6 +635,7 @@ async function render() {
     }
     throw error
   }
+  if (seq !== renderSeq) return
   current = state
   renderAll(state)
   const bootError = $("#boot-error")
@@ -534,15 +645,16 @@ async function render() {
 
 function setBusy(value) {
   busy = value
-  for (const id of ["#refresh", "#checkin", "#balance"]) { const el = $(id); if (el) el.disabled = value }
+  for (const id of ["#refresh", "#checkin", "#balance", "#save-account"]) { const el = $(id); if (el) el.disabled = value }
   document.body.classList.toggle("busy", value)
   // 键盘激活同样被挡住：逐个 disabled，而不是只靠 CSS 指针拦截。
-  for (const el of $$("[data-bulk], [data-del], [data-account-checkin], [data-account-balance], [data-account-toggle], [data-account-edit], [data-drawer-account], [data-sort], [data-act], [data-drawer-act], [data-quick], [data-facet], #host-preview, #host-import, #browser-preview, #browser-import, #edit-form button, #edit-form input, #settings-form input, #settings-form select, #settings-form button, #scheduler-run, #history-more, #export-history, #export-ledger, #export-accounts, #overview-export")) el.disabled = value
+  for (const el of $$("[data-bulk], [data-del], [data-account-checkin], [data-account-balance], [data-account-toggle], [data-account-edit], [data-drawer-account], [data-sort], [data-act], [data-drawer-act], [data-quick], [data-quick-checkin], [data-facet], [data-cmd], #host-preview, #host-import, #browser-preview, #browser-import, #browser-launch, #browser-takeover, #edit-form button, #edit-form input, #settings-form input, #settings-form select, #settings-form button, #scheduler-run, #history-more, #export-history, #export-ledger, #export-accounts, #overview-export")) el.disabled = value
+  if (historyDone) { const more = $("#history-more"); if (more) more.disabled = true }
   if (!value) updateSelection()
 }
 
 async function runCheckin(body) {
-  if (busy) return
+  if (busy) { toast("另一项操作正在执行，请稍候", "warn"); return }
   setBusy(true)
   try {
     const result = await api("/api/checkin", { method: "POST", body: JSON.stringify(body || {}) })
@@ -555,7 +667,7 @@ async function runCheckin(body) {
 }
 
 async function runBalance(body) {
-  if (busy) return
+  if (busy) { toast("另一项操作正在执行，请稍候", "warn"); return }
   setBusy(true)
   try {
     const result = await api("/api/balance", { method: "POST", body: JSON.stringify(body || {}) })
@@ -567,14 +679,14 @@ async function runBalance(body) {
   finally { setBusy(false) }
 }
 
-function updateSelection() {
+function updateSelection(rows = null) {
   put("#selection-note", `已选 ${selectedAccounts.size} 个`)
   const all = $("#select-filtered")
   if (all) {
-    const rows = filteredAccounts()
-    all.checked = rows.length > 0 && rows.every((a) => selectedAccounts.has(a.id))
-    all.indeterminate = !all.checked && rows.some((a) => selectedAccounts.has(a.id))
-    all.disabled = rows.length === 0 || busy
+    const list = rows || filteredAccounts()
+    all.checked = list.length > 0 && list.every((a) => selectedAccounts.has(a.id))
+    all.indeterminate = !all.checked && list.some((a) => selectedAccounts.has(a.id))
+    all.disabled = list.length === 0 || busy
   }
   for (const el of $$("[data-bulk]")) el.disabled = busy || selectedAccounts.size === 0
 }
@@ -591,6 +703,7 @@ function setPanel(name) {
   }
   $("#sidebar")?.classList.remove("open")
   if ($("#menu-toggle")) $("#menu-toggle").setAttribute("aria-expanded", "false")
+  if (current && stalePanels.has(name)) { renderPanel(name, current); stalePanels.delete(name) }
   if (name === "settings") loadScheduler()
   try { window.scrollTo?.(0, 0) } catch {}
 }
@@ -607,14 +720,30 @@ function renderFilters(state) {
   }
   const results = [...new Set((state.history || []).map((h) => h.outcome).filter(Boolean))]
   const statuses = [...new Set((state.quotaLedger || []).map((r) => r.apiStatus).filter(Boolean))]
-  const fill = (id, all, values) => { const el = $(id); if (el) el.innerHTML = all + values.map((v) => `<option value="${esc(v)}">${esc(outcomeLabel(v))}（${esc(v)}）</option>`).join("") }
+  // 结果筛选与站点下拉同规则：保存并恢复 previous，刷新/轮询不得静默重置用户筛选。
+  const fill = (id, all, values) => {
+    const el = $(id)
+    if (!el) return
+    const previous = el.value
+    el.innerHTML = all + values.map((v) => `<option value="${esc(v)}">${esc(outcomeLabel(v))}（${esc(v)}）</option>`).join("")
+    el.value = previous && values.includes(previous) ? previous : ""
+  }
   fill("#history-result", '<option value="">全部结果</option>', results)
   fill("#ledger-result", '<option value="">全部结果</option>', statuses)
 }
 
-function openEditor(id) {
+async function openEditor(id) {
   const a = current?.accounts.find((x) => x.id === id)
   if (!a) return
+  if (editingId === id && editDirty) {
+    if ($("#edit-panel")) $("#edit-panel").hidden = false
+    return
+  }
+  if (editingId && editingId !== id && editDirty) {
+    const prev = current?.accounts.find((x) => x.id === editingId)
+    const ok = await askAction({ title: "放弃未保存的修改？", description: `「${prev?.label || editingId}」的编辑内容尚未保存，切换到其他账号将丢弃这些输入。`, confirmLabel: "放弃修改", danger: true })
+    if (!ok) return
+  }
   editingId = id
   if ($("#edit-label")) $("#edit-label").value = a.label || ""
   if ($("#edit-group")) $("#edit-group").value = a.group || ""
@@ -623,22 +752,34 @@ function openEditor(id) {
   if ($("#edit-enabled")) $("#edit-enabled").checked = a.enabled !== false
   if ($("#edit-status")) $("#edit-status").textContent = `正在编辑：${a.label}（${siteName(a.siteId)}）`
   if ($("#edit-panel")) { $("#edit-panel").hidden = false; try { $("#edit-panel").scrollIntoView?.({ behavior: "smooth", block: "nearest" }) } catch {} }
+  editDirty = false
 }
 
 function closeEditor() {
   editingId = null
+  editDirty = false
   if ($("#edit-panel")) $("#edit-panel").hidden = true
 }
 
-async function mutateAccount(id, patch) {
+async function mutateAccount(id, patch, { keepEditor = false } = {}) {
   if (busy) return
   setBusy(true)
   try {
     await api(`/api/accounts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) })
     toast("账号资料已更新", "ok")
     await render()
-  } catch (error) { toast(error.message, "bad") }
+  } catch (error) {
+    toast(error.message, "bad")
+    if (keepEditor) {
+      editingId = id
+      if ($("#edit-panel")) $("#edit-panel").hidden = false
+      if ($("#edit-status")) $("#edit-status").textContent = `保存失败：${error.message}。输入已保留，可重试。`
+    }
+    return false
+  }
   finally { setBusy(false) }
+  if (!keepEditor && editingId === id) closeEditor()
+  return true
 }
 
 function parseDelays(text) {
@@ -647,14 +788,17 @@ function parseDelays(text) {
 
 async function runBulk(action) {
   if (busy || !selectedAccounts.size) return
-  if (action === "delete" && !confirm(`确认删除选中的 ${selectedAccounts.size} 个账号？凭据和资料将一并移除，此操作不可撤销。`)) return
-  const ids = [...selectedAccounts]
+  const requestedIds = [...selectedAccounts]
+  if (action === "delete" && !(await askAction({ title: "删除选中账号", description: `将删除 ${selectedAccounts.size} 个账号及其本地凭据与资料，此操作不可撤销。`, confirmLabel: "删除", danger: true }))) return
+  if (busy) { toast("另一项操作正在执行，请稍候", "warn"); return }
+  const ids = requestedIds.filter((id) => selectedAccounts.has(id))
+  if (!ids.length) { toast("选中账号已变化，请重新选择", "warn"); return }
   if (action === "group" || action === "tag") return bulkProfile(action, ids)
   if (action === "enable" || action === "disable" || action === "delete") {
     setBusy(true)
     try {
       await api("/api/accounts/bulk", { method: "POST", body: JSON.stringify({ action, ids }) })
-      selectedAccounts.clear()
+      for (const id of ids) selectedAccounts.delete(id)
       toast(`已处理 ${ids.length} 个账号`, "ok")
       await render()
     } catch (error) { toast(error.message, "bad") }
@@ -667,22 +811,40 @@ async function runBulk(action) {
 }
 
 async function bulkProfile(field, ids) {
-  const input = prompt(field === "group" ? "设置分组名（留空表示清除分组）" : "输入要添加到选中账号的标签")
+  const input = await askAction({
+    title: field === "group" ? "设置分组" : "添加标签",
+    description: field === "group" ? "留空表示清除选中账号的分组。" : "多个标签可用逗号分隔；已有标签不会丢失。",
+    label: field === "group" ? "分组名称" : "标签",
+    input: true, allowEmpty: field === "group", confirmLabel: "保存",
+  })
   if (input === null) return
+  if (busy) { toast("另一项操作正在执行，请稍候", "warn"); return }
   const value = String(input).trim()
+  if (field === "tag" && !value) { toast("请输入至少一个标签", "warn"); return }
+  ids = ids.filter((id) => selectedAccounts.has(id))
+  if (!ids.length) { toast("选中账号已变化，请重新选择", "warn"); return }
   setBusy(true)
+  let ok = 0
+  const failures = []
   try {
     for (const id of ids) {
       const account = current?.accounts.find((a) => a.id === id)
       const patch = field === "group"
         ? { group: value.slice(0, 40) }
         : { tags: [...new Set([...(account?.tags || []), ...value.split(/[,，]/).map((t) => t.trim()).filter(Boolean)])].slice(0, 10) }
-      await api(`/api/accounts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) })
+      try {
+        await api(`/api/accounts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) })
+        ok += 1
+        if (account) Object.assign(account, patch)
+      } catch (error) { failures.push({ id, message: error?.message || String(error) }) }
     }
-    toast(`已更新 ${ids.length} 个账号的资料`, "ok")
-    await render()
-  } catch (error) { toast(error.message, "bad") }
-  finally { setBusy(false) }
+    if (failures.length) toast(`成功 ${ok} 个，失败 ${failures.length} 个（首个原因：${failures[0].message}）`, ok ? "warn" : "bad")
+    else toast(`已更新 ${ok} 个账号的资料`, "ok")
+  } finally {
+    // 无论成败都回读服务端对齐 UI，避免停在乐观旧值。
+    try { await render() } catch {}
+    setBusy(false)
+  }
 }
 
 function download(name, text, type = "text/plain;charset=utf-8") {
@@ -693,7 +855,12 @@ function download(name, text, type = "text/plain;charset=utf-8") {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-function csvCell(v) { return `"${String(v ?? "").replace(/"/g, '""')}"` }
+function csvCell(v) {
+  // 中和电子表格公式注入：= + - @ 制表符 回车 开头的值前置单引号。
+  let s = String(v ?? "")
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s
+  return `"${s.replace(/"/g, '""')}"`
+}
 
 function exportLedgerCsv() {
   const rows = filteredRecords(current?.quotaLedger || [], "ledger", "apiStatus")
@@ -725,25 +892,128 @@ async function exportAccounts() {
   finally { setBusy(false) }
 }
 
+// 游标 = 已加载记录（含扩展）里最旧的 timestamp；服务端按 before 严格取更旧记录。
+function historyCursor() {
+  let oldest = Infinity
+  for (const h of historyRows(current || {})) {
+    if (Number.isFinite(h.timestamp) && h.timestamp < oldest) oldest = h.timestamp
+  }
+  return Number.isFinite(oldest) ? oldest : Date.now()
+}
 async function loadMoreHistory() {
-  if (busy) return
+  if (busy || historyDone) return
   setBusy(true)
   try {
-    const data = await api("/api/history?limit=200")
+    const before = historyCursor()
+    const data = await api(`/api/history?limit=200&before=${before}`)
     const rows = Array.isArray(data?.history) ? data.history : []
     const seen = new Set(historyRows(current || {}).map(historyKey))
-    const fresh = rows.filter((r) => !seen.has(historyKey(r)))
-    historyExtra = [...historyExtra, ...fresh]
-    toast(`已加载 ${fresh.length} 条扩展历史`, fresh.length ? "ok" : "warn")
+    const fresh = rows.filter((r) => !seen.has(historyKey(r)) && Number.isFinite(r.timestamp) && r.timestamp < before)
+    if (fresh.length) {
+      historyExtra = [...historyExtra, ...fresh]
+      toast(`已加载 ${fresh.length} 条更旧历史`, "ok")
+    }
+    if (!fresh.length || data?.exhausted === true) {
+      // 拿不到更旧记录或服务端明示 exhausted（含未支持 before 的退化情形）：禁用按钮，不再无限点。
+      historyDone = true
+      const more = $("#history-more")
+      if (more) { more.disabled = true; more.textContent = "已加载全部" }
+      if (!fresh.length) toast("已加载全部历史", "info")
+    }
     renderHistory(current || { history: [], events: [], sites: [] })
   } catch (error) { toast(error.message, "bad") }
   finally { setBusy(false) }
 }
 
 async function loadScheduler() {
-  try { schedulerInfo = await api("/api/scheduler") } catch { schedulerInfo = null }
+  try { schedulerInfo = await api("/api/scheduler"); schedulerError = null }
+  catch (error) { schedulerInfo = null; schedulerError = error?.message || String(error) }
   renderSchedulerDetail(current)
   renderSchedulerPill(current)
+}
+
+/* ─── 统一 modal 层：inert + Tab 陷阱 + 焦点归还，对话框 / 抽屉 / 命令面板共用 ─── */
+function modalOpen(id, { close, exclude = [], focus = null }) {
+  const layer = $("#" + id)
+  if (!layer) return null
+  const entry = { id, close, returnFocus: document.activeElement, inerted: [] }
+  const keep = new Set([id, "toast", ...exclude])
+  for (const el of [...(document.body?.children || [])]) {
+    if (keep.has(el.id)) continue
+    entry.inerted.push(el)
+    try { el.inert = true } catch {}
+  }
+  modalStack.push(entry)
+  layer.hidden = false
+  try { focus?.focus?.() } catch {}
+  return entry
+}
+function modalClose(entry) {
+  if (!entry) return
+  const index = modalStack.indexOf(entry)
+  if (index >= 0) modalStack.splice(index, 1)
+  for (const el of entry.inerted) { try { el.inert = false } catch {} }
+  const layer = $("#" + entry.id)
+  if (layer) layer.hidden = true
+  try { entry.returnFocus?.focus?.() } catch {}
+}
+function topModal() { return modalStack[modalStack.length - 1] || null }
+function trapTab(event) {
+  const top = topModal()
+  if (!top || event.key !== "Tab") return
+  const items = $$(`#${top.id} button, #${top.id} input, #${top.id} select, #${top.id} textarea, #${top.id} a[href]`).filter((el) => !el.hidden && !el.disabled)
+  if (!items.length) return
+  const first = items[0], last = items[items.length - 1]
+  const active = document.activeElement
+  // 焦点即使已逃出容器也拉回；Esc 由 document 级监听兜底，永远关得掉。
+  if (event.shiftKey && (active === first || !items.includes(active))) { event.preventDefault?.(); last.focus() }
+  else if (!event.shiftKey && (active === last || !items.includes(active))) { event.preventDefault?.(); first.focus() }
+}
+
+let actionModal = null
+function finishAction(value) {
+  const resolve = actionResolve
+  actionResolve = null
+  modalClose(actionModal)
+  actionModal = null
+  resolve?.(value)
+}
+
+function askAction({ title, description, label = "", input = false, allowEmpty = false, confirmLabel = "确认", danger = false }) {
+  return new Promise((resolve) => {
+    if (actionResolve) { resolve(null); return }
+    actionResolve = resolve
+    if ($("#action-title")) $("#action-title").textContent = title
+    if ($("#action-description")) $("#action-description").textContent = description
+    if ($("#action-input-label")) { $("#action-input-label").textContent = label || "输入内容"; $("#action-input-label").hidden = !input }
+    const field = $("#action-input")
+    if (field) {
+      field.hidden = !input
+      field.required = input && !allowEmpty
+      field.value = ""
+      try { field.setCustomValidity?.("") } catch {}
+    }
+    const confirm = $("#action-confirm")
+    if (confirm) { confirm.textContent = confirmLabel; confirm.classList.toggle("danger", danger) }
+    actionModal = modalOpen("action-dialog", { close: () => finishAction(null), focus: input ? field : confirm })
+  })
+}
+
+async function deleteAccount(id, label) {
+  if (busy) { toast("另一项操作正在执行，请稍候", "warn"); return }
+  const ok = await askAction({ title: "删除账号", description: `确认删除账号「${label || id}」？本地凭据与资料将一并移除，此操作不可撤销。`, confirmLabel: "删除", danger: true })
+  if (!ok) return
+  if (busy) { toast("另一项操作正在执行，请稍候", "warn"); return }
+  setBusy(true)
+  try {
+    await api(`/api/accounts/${encodeURIComponent(id)}`, { method: "DELETE" })
+    selectedAccounts.delete(id)
+    if (drawerId === id) closeDrawer()
+    if (editingId === id) closeEditor()
+    toast("账号已删除", "ok")
+    await render()
+  } catch (error) { toast(error.message, "bad") }
+  finally { setBusy(false) }
 }
 
 async function runScheduler() {
@@ -845,17 +1115,27 @@ async function importBrowser() {
 }
 
 /* ─── 详情抽屉 ─── */
+let drawerModal = null
 function openDrawer(id) {
   if (!current?.accounts.some((a) => a.id === id)) return
   drawerId = id
+  drawerFingerprint = null
+  if (drawerModal) {
+    // 抽屉已打开（例如命令面板跳转另一账号）：复用同一 modal 层，只换内容。
+    renderDrawer(current)
+    try { $("#drawer-close")?.focus() } catch {}
+    return
+  }
   if ($("#drawer-scrim")) $("#drawer-scrim").hidden = false
-  if ($("#account-drawer")) $("#account-drawer").hidden = false
+  drawerModal = modalOpen("account-drawer", { close: closeDrawer, exclude: ["drawer-scrim"], focus: $("#drawer-close") })
   renderDrawer(current)
-  try { $("#drawer-close")?.focus() } catch {}
 }
 
 function closeDrawer() {
   drawerId = null
+  drawerFingerprint = null
+  modalClose(drawerModal)
+  drawerModal = null
   if ($("#account-drawer")) $("#account-drawer").hidden = true
   if ($("#drawer-scrim")) $("#drawer-scrim").hidden = true
 }
@@ -878,24 +1158,38 @@ function buildCmdItems() {
   return items
 }
 
+const cmdOptionId = (i) => `cmd-opt-${i}`
 function renderCmd(query = "") {
   const q = query.trim().toLowerCase()
   const all = buildCmdItems()
   cmdItems = (q ? all.filter((item) => `${item.title} ${item.kind}`.toLowerCase().includes(q)) : all).slice(0, 12)
   if (cmdIndex >= cmdItems.length) cmdIndex = 0
+  // listbox/option 语义：列表项不再是可 Tab 的按钮，键盘选择由 aria-activedescendant 表达。
   put("#cmd-list", cmdItems.length
-    ? cmdItems.map((item, i) => `<button type="button" class="cmd-item${i === cmdIndex ? " active" : ""}" data-cmd="${i}"><span>${esc(item.title)}</span><small>${esc(item.kind)}</small></button>`).join("")
+    ? cmdItems.map((item, i) => `<div role="option" id="${cmdOptionId(i)}" class="cmd-item${i === cmdIndex ? " active" : ""}" data-cmd="${i}" aria-selected="${i === cmdIndex}" tabindex="-1"><span>${esc(item.title)}</span><small>${esc(item.kind)}</small></div>`).join("")
     : '<p class="hint">没有匹配项。</p>')
+  const input = $("#cmd-input")
+  if (input) {
+    if (cmdItems.length) input.setAttribute("aria-activedescendant", cmdOptionId(cmdIndex))
+    else input.removeAttribute("aria-activedescendant")
+  }
+  try { $("#" + cmdOptionId(cmdIndex))?.scrollIntoView?.({ block: "nearest" }) } catch {}
 }
 
+let cmdModal = null
 function openCmd() {
-  if ($("#cmd-layer")) $("#cmd-layer").hidden = false
-  if ($("#cmd-input")) { $("#cmd-input").value = ""; try { $("#cmd-input").focus() } catch {} }
+  if (cmdModal) { try { $("#cmd-input")?.focus() } catch {}; return }
   cmdIndex = 0
+  if ($("#cmd-input")) $("#cmd-input").value = ""
+  cmdModal = modalOpen("cmd-layer", { close: closeCmd, focus: $("#cmd-input") })
+  if ($("#cmd-input")) $("#cmd-input").setAttribute("aria-expanded", "true")
   renderCmd("")
 }
 
 function closeCmd() {
+  if ($("#cmd-input")) { $("#cmd-input").setAttribute("aria-expanded", "false"); $("#cmd-input").removeAttribute("aria-activedescendant") }
+  modalClose(cmdModal)
+  cmdModal = null
   if ($("#cmd-layer")) $("#cmd-layer").hidden = true
   cmdItems = []
 }
@@ -904,7 +1198,7 @@ function runCmd(index = cmdIndex) {
   const item = cmdItems[index]
   closeCmd()
   if (!item) return
-  try { item.run() } catch (error) { toast(error.message || String(error), "bad") }
+  try { Promise.resolve(item.run()).catch((error) => toast(error.message || String(error), "bad")) } catch (error) { toast(error.message || String(error), "bad") }
 }
 
 function cmdKeyNav(ev) {
@@ -996,11 +1290,11 @@ $("#kind")?.addEventListener("change", syncKindFields)
 $("#account-form")?.addEventListener("input", () => { accountDirty = true })
 $("#settings-form")?.addEventListener("input", () => { settingsDirty = true })
 
-$("#account-form")?.addEventListener("submit", async (event) => {
-  event.preventDefault()
-  if (savingAccount) return
-  // currentTarget 仅在事件分发期间有效，必须在第一个 await 前保存表单引用。
-  const formEl = event.currentTarget
+async function submitAccount(event) {
+  event?.preventDefault?.()
+  if (savingAccount || busy) return
+  const formEl = $("#account-form")
+  if (!formEl) return
   const form = new FormData(formEl)
   const kind = String(form.get("kind") || "bearer")
   const siteId = String(form.get("siteId") || "")
@@ -1019,7 +1313,10 @@ $("#account-form")?.addEventListener("submit", async (event) => {
     credential = { kind, value: String(form.get("secret") || "").trim() }
     if (!credential.value) { accountStatus("请填写凭据"); return }
   }
+  if (formEl.checkValidity?.() === false) { try { formEl.reportValidity?.() } catch {}; return }
   savingAccount = true
+  // 保存/登录/签到链路可长达 45 秒：全程 busy，挡住删除、批量、一键签到等并发写。
+  setBusy(true)
   if ($("#save-account")) $("#save-account").disabled = true
   formEl.setAttribute("aria-busy", "true")
   let saved = false
@@ -1043,10 +1340,13 @@ $("#account-form")?.addEventListener("submit", async (event) => {
     accountStatus((saved ? "账号已保存，但后续验证未完成：" : "保存失败：") + error.message)
   } finally {
     savingAccount = false
+    setBusy(false)
     if ($("#save-account")) $("#save-account").disabled = false
     formEl.removeAttribute("aria-busy")
   }
-})
+}
+$("#save-account")?.addEventListener("click", submitAccount)
+$("#account-form")?.addEventListener("submit", submitAccount)
 
 function outcomeOutcome(result) { return outcomeLabel(result?.outcome) }
 
@@ -1054,10 +1354,12 @@ $("#sites")?.addEventListener("click", async (event) => {
   if (busy) return
   const card = event.target.closest?.("[data-site]")
   if (!card) return
+  setBusy(true)
   try {
     await api(`/api/sites/${encodeURIComponent(card.dataset.site)}/select`, { method: "POST", body: "{}" })
     await render()
   } catch (error) { toast(error.message, "bad") }
+  finally { setBusy(false) }
 })
 
 $("#detail")?.addEventListener("click", async (event) => {
@@ -1082,15 +1384,8 @@ $("#accounts")?.addEventListener("click", async (event) => {
   }
   const del = event.target.closest?.("[data-del]")
   if (del) {
-    if (!confirm("确认删除这个账号？凭据与本地账号资料将一并移除，此操作不可撤销。")) return
-    try {
-      await api(`/api/accounts/${encodeURIComponent(del.dataset.del)}`, { method: "DELETE" })
-      selectedAccounts.delete(del.dataset.del)
-      if (drawerId === del.dataset.del) closeDrawer()
-      toast("账号已删除", "ok")
-      await render()
-    } catch (error) { toast(error.message, "bad") }
-    return
+    const account = current?.accounts.find((a) => a.id === del.dataset.del)
+    return deleteAccount(del.dataset.del, account?.label)
   }
   const drawer = event.target.closest?.("[data-drawer-account]")
   if (drawer) return openDrawer(drawer.dataset.drawerAccount)
@@ -1157,21 +1452,15 @@ $("#drawer-body")?.addEventListener("click", (event) => {
   if (act === "edit") { closeDrawer(); return openEditor(id) }
   if (act === "toggle") return mutateAccount(id, { enabled: account.enabled === false })
   if (act === "delete") {
-    if (!confirm(`确认删除账号「${account.label}」？凭据与资料将一并移除，此操作不可撤销。`)) return
-    ;(async () => {
-      try {
-        await api(`/api/accounts/${encodeURIComponent(id)}`, { method: "DELETE" })
-        closeDrawer()
-        toast("账号已删除", "ok")
-        await render()
-      } catch (error) { toast(error.message, "bad") }
-    })()
+    return deleteAccount(id, account.label)
   }
 })
 
-$("#settings-form")?.addEventListener("submit", async (event) => {
-  event.preventDefault()
-  if (busy) return
+async function submitSettings(event) {
+  event?.preventDefault?.()
+  if (busy || savingSettings) { toast("另一项操作正在执行，请稍候", "warn"); return }
+  const formEl = $("#settings-form")
+  if (!formEl || formEl.checkValidity?.() === false) { try { formEl?.reportValidity?.() } catch {}; return }
   const siteEnabled = {}
   for (const box of $$("[data-toggle-site]")) siteEnabled[box.dataset.toggleSite] = box.checked
   const payload = { enabled: $("#auto-enabled")?.checked === true, time: valueOf("#auto-time"), siteEnabled }
@@ -1180,6 +1469,7 @@ $("#settings-form")?.addEventListener("submit", async (event) => {
   if (retry.length) payload.autoRetry = { delaysMin: retry }
   if (review.length) payload.balanceReview = { delaysMin: review }
   if (valueOf("#locale")) payload.locale = valueOf("#locale")
+  savingSettings = true
   setBusy(true)
   try {
     await api("/api/settings", { method: "PATCH", body: JSON.stringify(payload) })
@@ -1187,10 +1477,15 @@ $("#settings-form")?.addEventListener("submit", async (event) => {
     toast("设置已保存", "ok")
     await render()
   } catch (error) { toast(error.message, "bad") }
-  finally { setBusy(false) }
-})
+  finally { savingSettings = false; setBusy(false) }
+}
+$("#save-settings")?.addEventListener("click", submitSettings)
+$("#settings-form")?.addEventListener("submit", submitSettings)
 
-$("#refresh")?.addEventListener("click", () => render().catch((error) => fatal(error.message)))
+$("#refresh")?.addEventListener("click", () => {
+  if (busy) { toast("另一项操作正在执行，请稍候", "warn"); return }
+  render().catch((error) => fatal(error.message))
+})
 $("#checkin")?.addEventListener("click", () => runCheckin({}))
 $("#balance")?.addEventListener("click", () => runBalance({}))
 $("#scheduler-run")?.addEventListener("click", runScheduler)
@@ -1204,7 +1499,6 @@ $("#menu-toggle")?.addEventListener("click", () => {
 })
 for (const button of $$("[data-panel]")) button.addEventListener("click", () => setPanel(button.dataset.panel))
 for (const button of $$("[data-go]")) button.addEventListener("click", () => setPanel(button.dataset.go))
-for (const button of $$("[data-export]")) button.addEventListener("click", () => { if (button.dataset.export === "ledger") exportLedgerCsv() })
 
 const rerenderAccounts = () => renderAccounts(current || { accounts: [], sites: [], history: [], quotaLedger: [] })
 for (const id of ["#account-search", "#account-site", "#account-source", "#account-enabled"]) $(id)?.addEventListener("input", rerenderAccounts)
@@ -1235,14 +1529,46 @@ $("#todos")?.addEventListener("click", (event) => {
   const button = event.target.closest?.("[data-quick-checkin]")
   if (button) return runCheckin({ accountId: button.dataset.quickCheckin })
 })
-$("#edit-form")?.addEventListener("submit", async (event) => {
-  event.preventDefault()
-  if (!editingId) return
+async function submitEdit(event) {
+  event?.preventDefault?.()
+  if (!editingId || savingEdit) return
+  const formEl = $("#edit-form")
+  if (!formEl || formEl.checkValidity?.() === false) { try { formEl?.reportValidity?.() } catch {}; return }
+  savingEdit = true
   const tags = valueOf("#edit-tags").split(/[,，]/).map((tag) => tag.trim()).filter(Boolean).slice(0, 10)
-  await mutateAccount(editingId, { label: valueOf("#edit-label").trim(), group: valueOf("#edit-group").trim(), tags, note: valueOf("#edit-note").trim(), enabled: $("#edit-enabled")?.checked !== false })
+  try {
+    const saved = await mutateAccount(editingId, { label: valueOf("#edit-label").trim(), group: valueOf("#edit-group").trim(), tags, note: valueOf("#edit-note").trim(), enabled: $("#edit-enabled")?.checked !== false }, { keepEditor: true })
+    if (saved) closeEditor()
+  } finally { savingEdit = false }
+}
+$("#save-edit")?.addEventListener("click", submitEdit)
+$("#edit-form")?.addEventListener("submit", submitEdit)
+$("#edit-form")?.addEventListener("input", () => { editDirty = true })
+$("#edit-cancel")?.addEventListener("click", async () => {
+  if (editDirty && editingId) {
+    const ok = await askAction({ title: "放弃未保存的修改？", description: "编辑内容尚未保存，取消将丢弃这些输入。", confirmLabel: "放弃修改", danger: true })
+    if (!ok) return
+  }
   closeEditor()
 })
-$("#edit-cancel")?.addEventListener("click", closeEditor)
+
+function submitAction(event) {
+  event.preventDefault()
+  if (!actionResolve) return
+  const field = $("#action-input")
+  if (field && !field.hidden && field.required && !field.value.trim()) {
+    try { field.setCustomValidity?.("请输入内容"); field.reportValidity?.(); field.focus() } catch { toast("请输入内容", "warn") }
+    return
+  }
+  finishAction(field && !field.hidden ? field.value : true)
+}
+// iframe 可能没有 allow-forms；按钮 click 与 Enter 共用同一提交逻辑，不依赖原生 form submit。
+$("#action-confirm")?.addEventListener("click", submitAction)
+$("#action-form")?.addEventListener("submit", submitAction)
+$("#action-input")?.addEventListener("keydown", (event) => { if (event.key === "Enter") submitAction(event) })
+$("#action-input")?.addEventListener("input", () => { try { $("#action-input")?.setCustomValidity?.("") } catch {} })
+$("#action-cancel")?.addEventListener("click", () => finishAction(null))
+$("#action-dialog")?.addEventListener("click", (event) => { if (event.target === $("#action-dialog")) finishAction(null) })
 
 /* ─── 命令面板与快捷键 ─── */
 $("#cmd-open")?.addEventListener("click", openCmd)
@@ -1258,23 +1584,37 @@ $("#density")?.addEventListener("change", (event) => {
   toast(event.target.value === "compact" ? "已切换到紧凑密度" : "已切换到标准密度", "ok")
 })
 document.addEventListener?.("keydown", (event) => {
-  const cmdHidden = $("#cmd-layer") ? $("#cmd-layer").hidden : true
-  if ((event.ctrlKey || event.metaKey) && String(event.key).toLowerCase() === "k") { event.preventDefault?.(); openCmd(); return }
-  if (!cmdHidden) {
-    if (event.key === "Escape") { event.preventDefault?.(); closeCmd(); return }
-    cmdKeyNav(event)
+  const top = topModal()
+  if (top && top.id === "action-dialog") {
+    if (event.key === "Escape") { event.preventDefault?.(); finishAction(null) }
+    else if (event.key === "Tab") trapTab(event)
     return
   }
-  if (event.key === "Escape") { if (!$("#account-drawer")?.hidden) closeDrawer(); return }
+  if ((event.ctrlKey || event.metaKey) && String(event.key).toLowerCase() === "k") { event.preventDefault?.(); openCmd(); return }
+  if (top) {
+    // Esc 在 document 级兜底：即使焦点逃出容器也关得掉。
+    if (event.key === "Escape") { event.preventDefault?.(); top.close(); return }
+    if (event.key === "Tab") { trapTab(event); return }
+    if (top.id === "cmd-layer") cmdKeyNav(event)
+    return
+  }
+  if (event.key === "Escape") return
   const tag = String(event.target?.tagName || "").toLowerCase()
   if (["input", "select", "textarea"].includes(tag)) return
+  // Ctrl+R / Cmd+R 等组合键留给浏览器，不当单键快捷键。
+  if (event.ctrlKey || event.metaKey || event.altKey) return
   if (event.key === "/") { event.preventDefault?.(); setPanel("accounts"); try { $("#account-search")?.focus() } catch {} return }
-  if (String(event.key).toLowerCase() === "r") render().catch((error) => fatal(error.message))
+  if (String(event.key).toLowerCase() === "r") {
+    if (busy) { toast("另一项操作正在执行，请稍候", "warn"); return }
+    render().catch((error) => fatal(error.message))
+  }
 })
 
 let autoRefreshTimer = null
 function formDirty() {
-  return accountDirty || settingsDirty || Boolean(editingId) || Boolean($("#account-form [aria-busy='true']"))
+  // aria-busy 设在表单自身，读自身属性；抽屉打开时也跳过自动轮询。
+  return accountDirty || settingsDirty || Boolean(editingId) || Boolean(actionResolve) || Boolean(drawerId)
+    || $("#account-form")?.getAttribute?.("aria-busy") === "true"
 }
 function startAutoRefresh() {
   if (typeof clearInterval !== "function" || typeof setInterval !== "function") return
@@ -1298,8 +1638,8 @@ startAutoRefresh()
 initTheme()
 setPanel("overview")
 
-window.addEventListener("error", (event) => fatal(event.message || "脚本错误"))
-window.addEventListener("unhandledrejection", (event) => fatal(event.reason?.message || String(event.reason || "未知错误")))
+window.addEventListener("error", (event) => fatal(event.message || "脚本错误", "script"))
+window.addEventListener("unhandledrejection", (event) => fatal(event.reason?.message || String(event.reason || "未知错误"), "script"))
 
 syncKindFields()
 // 服务刚重启/端口还在后台绑定时首轮拉取可能瞬时失败：短暂重试，不把空白页直接判死。

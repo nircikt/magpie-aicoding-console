@@ -16,10 +16,9 @@ const newapiFixture = Object.freeze({
 })
 const now = fixedNow()
 
-test("6 site catalog with unique ids and protocol metadata", () => {
-  assert.equal(SITES.length, 6)
-  assert.equal(new Set(SITES.map((s) => s.id)).size, 6)
-  assert.equal(SITES.some((s) => s.id === "apifuli"), false)
+test("9 site catalog with unique ids and protocol metadata", () => {
+  assert.equal(SITES.length, 9)
+  assert.equal(new Set(SITES.map((s) => s.id)).size, 9)
   for (const id of ["codebuddy-cn", "minimax", "zcode", "codearts", "stepcode"]) {
     assert.equal(SITES.some((s) => s.id === id), false)
   }
@@ -31,8 +30,10 @@ test("6 site catalog with unique ids and protocol metadata", () => {
   assert.equal(SITES.find((s) => s.id === "chatflows").resetHour, 12)
   assert.equal(SITES.find((s) => s.id === "xingchi").origin, "https://xingchiapi.com")
   assert.equal(SITES.find((s) => s.id === "jarvis").origin, "https://jarvisai.to")
-  assert.equal(SITES.some((s) => s.id === "qingxiang"), false)
-  assert.equal(SITES.some((s) => s.id === "anyrouter"), false)
+  assert.equal(SITES.find((s) => s.id === "qingxiang").origin, "https://gogo.aiqingxiang.xyz")
+  assert.equal(SITES.find((s) => s.id === "apifuli").origin, "https://apifuli.com")
+  assert.equal(SITES.find((s) => s.id === "anyrouter").origin, "https://anyrouter.top")
+  assert.ok(SITES.find((s) => s.id === "agentrouter").authKinds.includes("bearer"))
 })
 
 test("classify covers real check-in semantics", () => {
@@ -95,25 +96,26 @@ test("store migrates legacy plaintext accounts into separated credentials", () =
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-test("store normalizes removed AnyRouter state without discarding supported sites", () => {
+test("store normalizes removed site state without discarding supported sites", () => {
   const dir = mkdtempSync(join(tmpdir(), "acb-removed-site-"))
   try {
     const file = join(dir, "aicoding-console-state.json")
     writeFileSync(file, JSON.stringify({
-      version: 2, selectedSiteId: "anyrouter",
-      settings: { siteEnabled: { anyrouter: false, omniai: false } },
-      accounts: [{ id: "old", siteId: "anyrouter" }, { id: "kept", siteId: "omniai", label: "Kept" }],
-      sites: { anyrouter: { completed: { old: "2026-12-06" } }, omniai: { completed: { kept: "2026-12-06" } } },
+      version: 2, selectedSiteId: "zcode",
+      settings: { siteEnabled: { zcode: false, omniai: false } },
+      accounts: [{ id: "old", siteId: "zcode" }, { id: "kept", siteId: "omniai", label: "Kept" }],
+      sites: { zcode: { completed: { old: "2026-12-06" } }, omniai: { completed: { kept: "2026-12-06" } } },
     }), "utf8")
     const store = createStore(dir)
     const state = store.read()
     assert.equal(state.selectedSiteId, "omniai")
     assert.deepEqual(state.accounts.map((a) => a.id), ["kept"])
-    assert.equal(Object.hasOwn(state.sites, "anyrouter"), false)
-    assert.equal(Object.hasOwn(state.settings.siteEnabled, "anyrouter"), false)
+    assert.equal(Object.hasOwn(state.sites, "zcode"), false)
+    assert.equal(Object.hasOwn(state.settings.siteEnabled, "zcode"), false)
     assert.equal(state.settings.siteEnabled.omniai, false)
-    assert.deepEqual(state.sites.omniai.completed, { kept: "2026-12-06" })
-    assert.throws(() => store.selectSite("anyrouter"), { message: "unknown siteId", status: 400 })
+    // completed 改用 Object.create(null) 防原型污染（P1-21）；比较自有可枚举项，意图不变。
+    assert.deepEqual({ ...state.sites.omniai.completed }, { kept: "2026-12-06" })
+    assert.throws(() => store.selectSite("zcode"), { message: "unknown siteId", status: 400 })
     store.selectSite("xingchi")
     assert.equal(store.read().selectedSiteId, "xingchi")
     assert.equal(createStore(dir).read().selectedSiteId, "xingchi")
@@ -226,5 +228,5 @@ test("messages are sanitized of credentials", async () => {
 test("console constants and version", () => {
   assert.equal(SERVICE, "magpie-aicoding-console")
   assert.equal(KEY_HEADER, "x-acb-key")
-  assert.equal(VERSION, "2.1.0")
+  assert.equal(VERSION, JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version)
 })

@@ -160,6 +160,7 @@ test("pending save disables submission and rejects duplicate submit events", asy
 
 test("userPassword saves before login/check-in and displays the detailed result", async () => {
   const h = await harness({ selectedSiteId: "agentrouter" })
+  h.chooseKind("userPassword")
   h.fill({ label: "", username: "fixture-user", password: "fixture-pass" })
   h.submit()
   await flush()
@@ -186,12 +187,13 @@ test("refresh token is only saved and is not falsely reported as verified login"
 test("site authKinds select a compatible credential and hide unsupported choices", async () => {
   const h = await harness()
   await h.chooseSite("agentrouter")
-  assert.equal(h.get("#kind").value, "userPassword")
+  assert.equal(h.get("#kind").value, "bearer")
+  h.chooseKind("userPassword")
   assert.equal(h.get("#username").hidden, false)
   assert.equal(h.get("#password").hidden, false)
   assert.equal(h.get("#secret").hidden, true)
   for (const option of h.get("#kind").options) {
-    if (option.value !== "userPassword") assert.ok(option.disabled || option.hidden, "unsupported option " + option.value)
+    if (!["userPassword", "bearer"].includes(option.value)) assert.ok(option.disabled || option.hidden, "unsupported option " + option.value)
   }
   await h.chooseSite("omniai")
   assert.ok(["bearer", "refresh"].includes(h.get("#kind").value))
@@ -200,6 +202,7 @@ test("site authKinds select a compatible credential and hide unsupported choices
 
 test("missing username or password is visible locally without a save request", async () => {
   const h = await harness({ selectedSiteId: "agentrouter" })
+  h.chooseKind("userPassword")
   h.fill({ username: "fixture-user", password: "" })
   h.submit()
   await flush()
@@ -210,6 +213,7 @@ test("missing username or password is visible locally without a save request", a
 
 test("login rejection remains visible instead of a generic saved/success message", async () => {
   const h = await harness({ selectedSiteId: "agentrouter", checkin: async () => ({ outcome: "login_required", message: "Fixture username or password rejected" }) })
+  h.chooseKind("userPassword")
   h.fill({ username: "fixture-user", password: "fixture-pass" })
   h.submit()
   await flush()

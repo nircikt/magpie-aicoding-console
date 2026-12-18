@@ -100,7 +100,7 @@ test("newapi HTML challenge response is interface_changed, not success", async (
 })
 
 test("removed experimental sites are no longer registered", async () => {
-  for (const id of ["anyrouter", "codebuddy-cn", "minimax", "zcode", "codearts", "stepcode"]) {
+  for (const id of ["codebuddy-cn", "minimax", "zcode", "codearts", "stepcode"]) {
     let called = false
     const result = await checkAccount({
       account: baseAccount({ id: `removed-${id}`, siteId: id }), site: null,

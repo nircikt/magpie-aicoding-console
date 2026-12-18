@@ -1,6 +1,6 @@
 # AI管理站
 
-magpie **page 插件**（不是 provider）。一个本地管理页面，集中管理 AI Coding 福利站点的账号、签到、额度与执行记录。当前版本 `2.1.0`。
+magpie **page 插件**（不是 provider）。一个本地管理页面，集中管理 AI Coding 福利站点的账号、签到、额度与执行记录。当前版本 `2.1.3`。
 
 ## 架构
 - `page/index.html` + `page/boot.js`：沙箱带路页，只通过 `window.magpie.service()` 跳到插件自托管服务，不直连网关、不含内联脚本。
@@ -21,10 +21,10 @@ magpie **page 插件**（不是 provider）。一个本地管理页面，集中�
 UI 设计参照了 [whyour/qinglong](https://github.com/whyour/qinglong)（任务/环境变量/日志分层）、[louislam/uptime-kuma](https://github.com/louislam/uptime-kuma)（心跳条与状态色）、[dani-garcia/vaultwarden](https://github.com/dani-garcia/vaultwarden)（搜索、分组、凭据不回显），但实现完全本地、无外部资源依赖。
 
 ## 站点与自动化能力
-- `supported-server`（可用导入凭据在服务端完成）：OmniAi / 星驰API / ChatflowsAI / 贾维斯（sub2api 变体）、AgentRouter（newapi-relogin，开启 Turnstile 时只能手动）。
+- `supported-server`（按站点与凭据类型执行）：AnyRouter（New API）；OmniAi / 星驰API / ChatflowsAI / 轻享AI / AI福利站 / 贾维斯（Sub2API 变体）；AgentRouter（密码重登签到，开启 Turnstile 时只能手动；浏览器访问令牌仅查余额）。
 - `manual-only`：KEY RUO（Telegram Bot）。
 
-站点注册表当前只有以上 6 个站点；未接入的站点不会出现在面板、导入预览或调度里。
+站点注册表当前有以上 9 个站点，其中 8 个网页站点支持浏览器访问令牌扫描。New API 站点只接受实际非空的 `access_token` / `accessToken`（含 `user` 对象内）；只有网页用户资料或 Cookie 的登录状态不会伪造导入候选。KEY RUO 保持 Telegram 手动操作。
 
 站点 origin、重置时刻按各站点实测表为准；ChatflowsAI 每日 12:00（北京时间）重置，其余每日 00:00 重置。
 
@@ -54,11 +54,12 @@ page 插件无需 provider 登录；首次使用需在页面中手动录入各�
 ```powershell
 node --test tests/*.test.mjs
 node scripts/check.mjs
-node scripts/smoke-ui.mjs          # 起真实服务，验证响应头/鉴权/账号 CRUD/脱敏导出（20 项）
+node scripts/smoke-ui.mjs          # 起真实服务，验证响应头/鉴权/账号 CRUD/导入预览/脱敏导出（24 项）
 node scripts/dev-ui.mjs 3527       # 本地页面验收实例；端口占用会自动换到空闲端口并打印真实 URL
+python -X utf8 scripts/test-ui-buttons.py  # 真实 Chromium，受限 iframe 下逐按钮回归（52 组）
 ```
 
-`tests/ui-form.test.mjs` 覆盖表单保存与登录反馈；`tests/ui-structure.test.mjs` 检查 id/CSP/无障碍名称；`tests/ui-render.test.mjs` 用冻结时钟验证站点重置周期、北京时间格式化、到期提醒与心跳渲染。合计 133 项单测 + 20 项真实服务冒烟。
+`tests/ui-form.test.mjs` 覆盖表单保存与登录反馈；`tests/ui-structure.test.mjs` 检查 id/CSP/无障碍名称及受限 iframe 的 click 提交；`tests/ui-render.test.mjs` 用冻结时钟验证站点重置周期、北京时间格式化、到期提醒与心跳渲染；`tests/agentrouter-browser-accounts.test.mjs` 覆盖八站导入与 AgentRouter 只读令牌路径。浏览器按钮回归需 Python Playwright 与 Chromium，使用隔离内存 fixture，不读取真实凭据、不触发真实签到。完整验收运行上述单测、检查、冒烟和按钮回归。
 
 ## 空白页排查
 1. 确认服务在跑：`curl http://127.0.0.1:3527/api/ping` 应返回 `version`/`instance`/`storeIdentity`。

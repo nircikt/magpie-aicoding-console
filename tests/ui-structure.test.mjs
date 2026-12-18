@@ -53,3 +53,22 @@ test("不引用任何外部资源（字体、图片、CDN）", () => {
   assert.doesNotMatch(css, /url\(\s*['"]?https?:/, "CSS 不应外链")
   assert.doesNotMatch(css, /@import/, "CSS 不应 @import")
 })
+
+test("受限 iframe 不依赖会被静默拒绝的原生模态框", () => {
+  assert.doesNotMatch(app, /(?<!\.)\b(?:confirm|prompt|alert)\s*\(/, "使用页面内 #action-dialog 替代原生模态框")
+  for (const id of ["action-dialog", "action-form", "action-input", "action-confirm", "action-cancel"]) assert.ok(ids.has(id), `缺少 ${id}`)
+})
+
+test("概览导出只绑定一次，避免一次点击下载两份", () => {
+  assert.doesNotMatch(html, /id="overview-export"[^>]*data-export=/)
+  assert.doesNotMatch(app, /\$\$\("\[data-export\]"\)/)
+})
+
+test("受限 iframe 的保存按钮不依赖原生表单提交", () => {
+  for (const id of ["save-account", "save-settings", "save-edit", "action-confirm"]) {
+    const match = html.match(new RegExp(`<button[^>]*id="${id}"[^>]*>`))
+    assert.ok(match, `缺少 ${id}`)
+    assert.match(match[0], /type="button"/, `${id} 必须是 click 可直接触发的普通按钮`)
+    assert.ok(app.includes(`$("#${id}")?.addEventListener("click"`), `${id} 缺少 click 处理`)
+  }
+})
