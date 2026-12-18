@@ -486,3 +486,15 @@ test("publicAccounts accepts a pre-read state and matches the no-arg form", () =
     assert.equal(store.publicAccounts(state)[0].hasSecret, true)
   })
 })
+
+test("refresh credentials do not surface access-token expiry as credential expiry", () => {
+  withDir((dir) => {
+    const store = createStore(dir)
+    const past = Date.now() - 60_000
+    store.upsertAccount({ id: "r1", siteId: "xingchi", credential: { kind: "refresh", refreshToken: "rt-1", accessToken: "at-1", expiresAt: past } })
+    const byId = new Map(store.publicAccounts().map((a) => [a.id, a]))
+    assert.equal(byId.get("r1").credentialExpiresAt, null, "refresh token remains valid even when access token expired")
+    const saved = JSON.parse(readFileSync(credFile(dir), "utf8")).credentials.r1
+    assert.equal(saved.expiresAt, past, "internal access-token expiry is retained for refresh rotation")
+  })
+})

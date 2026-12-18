@@ -107,3 +107,12 @@
 - “打开签到页”从 `<a target="_blank">` 改为按钮，避开 magpie 沙箱 iframe 无 `allow-popups` 导致点击静默失效。
 - 优先调用 `window.open` / bridge 打开外链；全部失败时不再静默无反应，而是在详情区显示可复制地址和“复制地址”按钮。
 - 全程不用内联样式或原生 `prompt`，符合页面 CSP；门禁维持通过。
+
+---
+
+## v2.1.7 refresh 凭据误判修复（2026-12-18）
+
+- `refresh` 凭据保存的 `expiresAt` 是 access token 到期时间，不是 refresh token 失效时间；公开账号不再把它当作“凭据已过期”。
+- Sub2API 协议会在令牌到期时自动用 refresh token 换票并写回轮换结果，账号列表不应再因 access token 过期误报。
+- 内部凭据仍保留 `expiresAt` 供刷新流程使用；无需数据迁移，刷新页面即按新规则展示。
+- 门禁：单测 **386/386**、静态检查 **299/299**、服务冒烟 **24/24**、`git diff --check` 通过。
