@@ -151,7 +151,7 @@ test("AgentRouter CDP reads only fixed keys and returns whitelisted nested user 
   assert.equal((await adapter.preview()).accounts.length, 1)
   assert.deepEqual(cdpCalls, ["Runtime.evaluate"])
   assert.equal(httpCalls.length, 1)
-  assert.deepEqual(keyReads, ["access_token", "accessToken", "user", "expires_at", "token_expires_at", "expiresAt"])
+  assert.deepEqual(keyReads, ["access_token", "accessToken", "user", "auth_user", "expires_at", "token_expires_at", "expiresAt"])
   assert.deepEqual(Object.keys(JSON.parse(extracted.values.user)).sort(), ["access_token", "email", "id"])
   assert.equal(JSON.stringify(extracted).includes("fixture-hidden"), false)
   assert.equal(JSON.stringify(extracted).includes("fixture-private"), false)
@@ -224,7 +224,7 @@ test("public orchestrator supports imported bearer balance and manual checkin in
 test("browser support follows registered bearer protocols including all supported websites", () => {
   assert.deepEqual(new Set(BROWSER_ACCOUNTS_SUPPORTED_SITES), new Set([
     "anyrouter", "omniai", "xingchi", "chatflows", "agentrouter", "qingxiang", "apifuli", "jarvis",
-    "openastra", "apicn", "freegg", "chatanywhere",
+    "openastra", "apicn", "freegg", "taotao", "nbapi", "chatanywhere",
   ]))
   assert.equal(BROWSER_ACCOUNTS_SUPPORTED_SITES.includes("keyruo"), false)
   assert.equal(BROWSER_ACCOUNTS_SUPPORTED_SITES.includes("seanai"), false)
@@ -269,6 +269,25 @@ test("ChatAnywhere imports the nested accessToken from chatanywhere-session", as
   assert.deepEqual(store.getCredential(preview.accounts[0].id), { kind: "bearer", value: token })
   const spoof = `${chatOrigin}.evil.invalid`
   assert.deepEqual((await adapterFor([page({ "chatanywhere-session": session }, spoof, spoof)]).preview()).accounts, [])
+})
+
+test("NBAPI imports auth_token with auth_user identity and refresh metadata is not used", async () => {
+  const nbOrigin = "https://nbapi.moyuhut.top"
+  const nbToken = "fixture-nbapi-access-abcdefghijklmnop"
+  const store = memoryStore()
+  const adapter = adapterFor([page({
+    auth_token: nbToken,
+    auth_user: JSON.stringify({ id: 424, username: "fixture" }),
+    refresh_token: "fixture-never-copy-refresh",
+    token_expires_at: String(clock() + 600_000),
+  }, `${nbOrigin}/checkin`, nbOrigin)], { store })
+  const preview = await adapter.preview()
+  assert.equal(preview.accounts.length, 1)
+  assert.equal(preview.accounts[0].siteId, "nbapi")
+  assert.equal(preview.accounts[0].preview.credentialKind, "bearer")
+  assert.equal(preview.accounts[0].preview.uid, "4***")
+  await adapter.importAccounts({ scanId: preview.scanId, ids: [preview.accounts[0].id] })
+  assert.deepEqual(store.getCredential(preview.accounts[0].id), { kind: "bearer", value: nbToken })
 })
 
 for (const [id, subOrigin] of [["qingxiang", "https://gogo.aiqingxiang.xyz"], ["apifuli", "https://apifuli.com"]]) {

@@ -26,8 +26,8 @@ check(Buffer.from((pkg.magpie.icon ?? "").split(",")[1] ?? "", "base64").toStrin
 
 // 协议注册表覆盖全部站点；手动/仅额度站点不得被当作可自动。
 const AUTOMATABLE = new Set(["supported-server", "experimental"])
-check(SITES.length === 14, "14 sites")
-check(new Set(SITES.map((s) => s.id)).size === 14, "unique site ids")
+check(SITES.length === 16, "16 sites")
+check(new Set(SITES.map((s) => s.id)).size === 16, "unique site ids")
 for (const site of SITES) {
   check(PROTOCOL_IDS.includes(site.protocol), `protocol registered: ${site.id} -> ${site.protocol}`)
   check(["supported-server", "experimental", "manual-only", "balance-only"].includes(site.capability), `capability valid: ${site.id}`)
@@ -40,6 +40,8 @@ for (const id of ["openastra", "apicn", "freegg"]) {
   const site = SITES.find((s) => s.id === id)
   check(site?.protocol === "newapi" && site.balancePath === "/api/user/self", `newapi site wired: ${id}`)
 }
+check(SITES.find((s) => s.id === "taotao")?.protocol === "newapi", "taotao is wired as newapi")
+check(SITES.find((s) => s.id === "nbapi")?.protocol === "nbapi-checkin", "nbapi uses its dedicated protocol")
 
 // 结果枚举包含取消/手动/歧义相关状态。
 for (const outcome of ["success", "already", "cancelled", "manual_required", "login_required", "verification_required", "interface_changed"]) {

@@ -125,3 +125,13 @@
 - 修复：仅 bearer 凭据按 access token 到期淘汰；refresh 凭据即使 access token 过期也保留候选，导入后由协议自动换票。
 - “接管现有 Chrome 登录态”不再只复制文件：复制为 best effort（Chrome 运行中复制失败不阻断），随后立即执行本机登录态预览并渲染候选，一键进入勾选导入。
 - 门禁：单测 **387/387**、静态检查 **305/305**、服务冒烟 **24/24**（浏览器登录态预览候选数 3→5）。
+
+---
+
+## v2.3.0 新增 NBAPI / 淘淘AI（2026-12-19）
+
+- NBAPI（`nbapi.moyuhut.top`）：专用 `nbapi-checkin` 协议，Bearer Token；`GET /api/v1/user/profile` 鉴权与美元余额、`GET /api/v1/user/daily-checkin` 确认状态、`POST /api/v1/user/daily-checkin/claim` 领取；美元余额按 `500,000 = $1` 换算为额度，领取后回读余额。
+- 淘淘AI（`aittbb.com`）：New API 站点，Bearer / Cookie 凭据；站点当前公开状态 `checkin_enabled=false`，开启签到后自动生效。
+- OpenAstra 签到入口更新为 `https://www.openastra.cloud/profile`，仍复用已注册的 `openastra` origin 与 New API 协议。
+- 浏览器登录态扫描支持 NBAPI 的 `auth_token` / `auth_user` 存储形状；站点总数 14→16，可扫描网页站点 12→14。
+- 门禁：单测 **391/391**、静态检查 **308/308**、服务冒烟 **24/24**、`git diff --check` 通过。

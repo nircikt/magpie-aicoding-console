@@ -78,7 +78,7 @@ test("Host and Origin gates", async (t) => {
 test("state payload has full shape and never exposes secrets", async (t) => {
   const { base, key } = await boot(t)
   const body = JSON.parse((await raw(base, "/api/state", { headers: auth(key) })).body)
-  assert.equal(body.sites.length, 14)
+  assert.equal(body.sites.length, 16)
   assert.deepEqual(body.accounts, [])
   assert.ok(body.settings)
   assert.equal(body.selectedSiteId, "omniai")

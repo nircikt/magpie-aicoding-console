@@ -16,9 +16,9 @@ const newapiFixture = Object.freeze({
 })
 const now = fixedNow()
 
-test("14 site catalog with unique ids and protocol metadata", () => {
-  assert.equal(SITES.length, 14)
-  assert.equal(new Set(SITES.map((s) => s.id)).size, 14)
+test("16 site catalog with unique ids and protocol metadata", () => {
+  assert.equal(SITES.length, 16)
+  assert.equal(new Set(SITES.map((s) => s.id)).size, 16)
   for (const id of ["codebuddy-cn", "minimax", "zcode", "codearts", "stepcode"]) {
     assert.equal(SITES.some((s) => s.id === id), false)
   }
