@@ -397,6 +397,68 @@ function openUrlOf(site) {
   } catch { return "" }
 }
 
+function openSiteUrl(href) {
+  if (!href) return
+  let opened = false
+  try { opened = Boolean(window.open(href, "_blank", "noopener,noreferrer")) } catch {}
+  if (!opened) {
+    const candidates = []
+    try { candidates.push(window.magpie?.openExternal, window.magpie?.openUrl) } catch {}
+    try { candidates.push(window.parent?.magpie?.openExternal) } catch {}
+    try { candidates.push(window.top?.magpie?.openExternal) } catch {}
+    for (const fn of candidates) {
+      try {
+        if (typeof fn === "function") { fn(href); opened = true; break }
+      } catch {}
+    }
+  }
+  if (opened) return
+  // 沙箱 iframe 常常无 allow-popups：不静默失败，给出可复制的地址。
+  try {
+    if (window.parent !== window) window.parent.postMessage?.({ type: "aicoding-console:open-url", url: href }, "*")
+  } catch {}
+  const detail = $("#detail")
+  if (!detail) { toast("弹窗被宿主拦截，请手动打开：" + href, "warn"); return }
+  let box = detail.querySelector('[data-open-link-fallback]')
+  if (!box) {
+    box = document.createElement("div")
+    box.className = "notice warn open-link-fallback"
+    box.dataset.openLinkFallback = "1"
+    detail.appendChild(box)
+  }
+  box.textContent = ""
+  const label = document.createElement("span")
+  label.textContent = "宿主拦截了弹窗，复制地址后在浏览器打开："
+  const input = document.createElement("textarea")
+  input.readOnly = true
+  input.rows = 2
+  input.className = "open-link-url"
+  input.value = href
+  const copy = document.createElement("button")
+  copy.type = "button"
+  copy.dataset.act = "copy-site-url"
+  copy.textContent = "复制地址"
+  box.append(label, input, copy)
+  try { input.select() } catch {}
+  toast("弹窗被宿主拦截，已显示可复制地址", "warn")
+}
+
+async function copySiteUrl(href) {
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(href)
+    else {
+      const input = document.createElement("textarea")
+      input.value = href
+      input.style.cssText = "position:fixed;left:-9999px;top:0"
+      document.body?.appendChild(input)
+      input.select()
+      document.execCommand?.("copy")
+      input.remove()
+    }
+    toast("签到页地址已复制", "ok")
+  } catch { toast("复制失败，请手动选中地址", "bad") }
+}
+
 function renderDetail(state) {
   const site = state.sites.find((s) => s.id === state.selectedSiteId) || state.sites[0]
   if (!site) { put("#detail", "<p>没有站点。</p>"); return }
@@ -421,7 +483,7 @@ function renderDetail(state) {
     <div class="actions">
       ${canCheckin ? `<button type="button" data-act="site-checkin" data-site-id="${esc(site.id)}">立即签到</button>` : '<span class="hint">该站点需在浏览器中手动完成</span>'}
       ${canBalance ? `<button type="button" data-act="site-balance" data-site-id="${esc(site.id)}">刷新额度</button>` : ""}
-      ${href ? `<a class="button" href="${esc(href)}" target="_blank" rel="noopener noreferrer">打开签到页 ↗</a>` : ""}
+      ${href ? `<button type="button" data-act="open-site" data-url="${esc(href)}">打开签到页 ↗</button>` : ""}
     </div>`)
 }
 
@@ -1367,6 +1429,8 @@ $("#detail")?.addEventListener("click", async (event) => {
   const button = event.target.closest?.("[data-act]")
   if (!button) return
   const siteId = button.dataset.siteId
+  if (button.dataset.act === "open-site") return openSiteUrl(button.dataset.url)
+  if (button.dataset.act === "copy-site-url") return copySiteUrl(document.querySelector('[data-open-link-fallback] textarea')?.value || "")
   if (button.dataset.act === "site-checkin") return runCheckin({ siteId })
   if (button.dataset.act === "site-balance") return runBalance({ siteId })
 })
