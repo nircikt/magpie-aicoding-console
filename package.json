@@ -1,6 +1,6 @@
 {
   "name": "magpie-aicoding-console",
-  "version": "2.3.0",
+  "version": "2.4.1",
   "description": "AI Coding benefits management console for magpie: sites, accounts, check-in, quota and status in one local page.",
   "type": "module",
   "main": "./index.mjs",

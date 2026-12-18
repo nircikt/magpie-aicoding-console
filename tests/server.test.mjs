@@ -24,7 +24,10 @@ function raw(base, path, { method = "GET", headers = {}, body } = {}) {
 
 async function boot(t, opts = {}) {
   const dir = mkdtempSync(join(tmpdir(), "acb-server-"))
-  const service = await startService({ port: 0, configDir: dir, enableScheduler: false, ...opts })
+  const service = await startService({
+    port: 0, configDir: dir, enableScheduler: false,
+    openImpl: async () => ({ opened: true }), ...opts,
+  })
   t.after(async () => { await service.close(); rmSync(dir, { recursive: true, force: true }) })
   const base = `http://127.0.0.1:${service.port}`
   const home = await raw(base, "/")
@@ -209,8 +212,34 @@ test("open endpoint only allows registered site origins", async (t) => {
   const ok = await raw(base, "/api/open", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: JSON.stringify({ siteId: "omniai" }) })
   assert.equal(ok.status, 200)
   assert.ok(JSON.parse(ok.body).url.startsWith("https://sub.omniai.cc"))
+  assert.equal(JSON.parse(ok.body).opened, true)
   const evil = await raw(base, "/api/open", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: JSON.stringify({ siteId: "omniai", url: "https://evil.example/x" }) })
   assert.equal(evil.status, 400)
+})
+
+test("read-site imports available browser state and flags New API cookie-only login", async (t) => {
+  const pages = [
+    { url: "https://nbapi.moyuhut.top/checkin", origin: "https://nbapi.moyuhut.top", values: { auth_token: "nbapi-live-token-123456", auth_user: JSON.stringify({ id: 2024 }) } },
+  ]
+  const { base, key } = await boot(t, {
+    browserAccountsOptions: { localRead: false, readPages: async () => pages },
+  })
+  const nbapi = await raw(base, "/api/browser-accounts/read-site", {
+    method: "POST", headers: { ...auth(key), "content-type": "application/json" },
+    body: JSON.stringify({ siteId: "nbapi", refresh: true }),
+  })
+  assert.equal(nbapi.status, 200)
+  const nbapiBody = JSON.parse(nbapi.body)
+  assert.equal(nbapiBody.imported, 1)
+  assert.equal(nbapiBody.candidateCount, 1)
+  const openastra = await raw(base, "/api/browser-accounts/read-site", {
+    method: "POST", headers: { ...auth(key), "content-type": "application/json" },
+    body: JSON.stringify({ siteId: "openastra", refresh: true }),
+  })
+  assert.equal(openastra.status, 200)
+  const openastraBody = JSON.parse(openastra.body)
+  assert.equal(openastraBody.imported, 0)
+  assert.equal(openastraBody.needsCookie, true)
 })
 
 test("settings update normalizes and scheduler endpoint responds", async (t) => {

@@ -242,6 +242,46 @@ test("injected readPages is a pure fixture boundary; store secret file receives 
   assert.equal(store.credentials[accounts[0].id].value, tokenFor(11))
 })
 
+test("importForSite imports only the requested site and reports a clear no-candidate result", async () => {
+  const store = memoryStore()
+  const adapter = makeAdapter([
+    omniai({ auth_token: tokenFor(21), auth_user: JSON.stringify({ id: 21 }) }),
+    page("https://xingchiapi.com", { auth_token: tokenFor(22), auth_user: JSON.stringify({ id: 22 }) }, { origin: "https://xingchiapi.com" }),
+  ], { store })
+  const imported = await adapter.importForSite("omniai")
+  assert.equal(imported.supported, true)
+  assert.equal(imported.candidateCount, 1)
+  assert.equal(imported.imported, 1)
+  assert.equal(store.accounts.length, 1)
+  assert.equal(store.accounts[0].siteId, "omniai")
+  const none = await adapter.importForSite("chatflows")
+  assert.equal(none.supported, true)
+  assert.equal(none.candidateCount, 0)
+  assert.equal(none.imported, 0)
+  const unsupported = await adapter.importForSite("seanai")
+  assert.equal(unsupported.supported, false)
+  assert.equal(unsupported.imported, 0)
+})
+
+test("New API HttpOnly cookie login is imported as a cookie credential", async () => {
+  const store = memoryStore()
+  const adapter = makeAdapter([{
+    url: "https://www.openastra.cloud/profile",
+    origin: "https://www.openastra.cloud",
+    values: {},
+    cookies: [{ name: "new_api_refresh", value: "cookie-refresh-value-123456", domain: "www.openastra.cloud", path: "/", expires: 1_800_000_000, secure: true, httpOnly: true }],
+  }], { store })
+  const { accounts, scanId } = await adapter.preview()
+  assert.equal(accounts.length, 1)
+  assert.equal(accounts[0].siteId, "openastra")
+  assert.equal(accounts[0].preview.credentialKind, "cookie")
+  assert.equal(JSON.stringify(accounts).includes("cookie-refresh-value-123456"), false)
+  const result = await adapter.importAccounts({ scanId, ids: [accounts[0].id] })
+  assert.equal(result.imported, 1)
+  assert.equal(store.getCredential(accounts[0].id).kind, "cookie")
+  assert.equal(store.getCredential(accounts[0].id).value, "new_api_refresh=cookie-refresh-value-123456")
+})
+
 test("default CDP path reports unavailable with launch steps instead of no-session", async () => {
   const adapter = createBrowserAccountsAdapter({
     localRead: false,
