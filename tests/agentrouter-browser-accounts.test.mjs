@@ -224,10 +224,9 @@ test("public orchestrator supports imported bearer balance and manual checkin in
 test("browser support follows registered bearer protocols including all supported websites", () => {
   assert.deepEqual(new Set(BROWSER_ACCOUNTS_SUPPORTED_SITES), new Set([
     "anyrouter", "omniai", "xingchi", "chatflows", "agentrouter", "qingxiang", "apifuli", "jarvis",
-    "openastra", "apicn", "freegg",
+    "openastra", "apicn", "freegg", "chatanywhere",
   ]))
   assert.equal(BROWSER_ACCOUNTS_SUPPORTED_SITES.includes("keyruo"), false)
-  assert.equal(BROWSER_ACCOUNTS_SUPPORTED_SITES.includes("chatanywhere"), false)
   assert.equal(BROWSER_ACCOUNTS_SUPPORTED_SITES.includes("seanai"), false)
   for (const id of BROWSER_ACCOUNTS_SUPPORTED_SITES) {
     const registered = SITES.find((s) => s.id === id)
@@ -250,6 +249,26 @@ test("AnyRouter imports only explicit access tokens and does not mistake cookie 
   for (const values of [{ user: user({ access_token: null }) }, { auth_token: token }, { cookie: token }, { refresh_token: token }]) {
     assert.deepEqual((await adapterFor([page(values, anyrouterOrigin, anyrouterOrigin)]).preview()).accounts, [])
   }
+})
+
+test("ChatAnywhere imports the nested accessToken from chatanywhere-session", async () => {
+  const chatOrigin = "https://chatanywhere.tech"
+  const store = memoryStore()
+  const session = JSON.stringify({
+    accessToken: token,
+    refreshToken: "fixture-never-copy-refresh",
+    user: { id: 991, email: "synthetic-private@example.invalid" },
+  })
+  const adapter = adapterFor([page({ "chatanywhere-session": session }, `${chatOrigin}/console/overview`, chatOrigin)], { store })
+  const preview = await adapter.preview()
+  assert.equal(preview.accounts.length, 1)
+  assert.equal(preview.accounts[0].siteId, "chatanywhere")
+  assert.equal(preview.accounts[0].preview.credentialKind, "bearer")
+  assert.equal(preview.accounts[0].preview.uid, "9***")
+  await adapter.importAccounts({ scanId: preview.scanId, ids: [preview.accounts[0].id] })
+  assert.deepEqual(store.getCredential(preview.accounts[0].id), { kind: "bearer", value: token })
+  const spoof = `${chatOrigin}.evil.invalid`
+  assert.deepEqual((await adapterFor([page({ "chatanywhere-session": session }, spoof, spoof)]).preview()).accounts, [])
 })
 
 for (const [id, subOrigin] of [["qingxiang", "https://gogo.aiqingxiang.xyz"], ["apifuli", "https://apifuli.com"]]) {

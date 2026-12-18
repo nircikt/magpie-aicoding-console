@@ -90,3 +90,12 @@
 - ChatAnywhere（`chatanywhere.tech`）：站点无公开签到接口，注册为 `manual-only`，点击后在浏览器打开控制台手动领取。
 - 站点数由 9 增至 14，浏览器可导入站点由 8 增至 11；新增 `tests/new-sites.test.mjs` 6 例。
 - 门禁：单测 **384/384**、静态检查 **299/299**、服务冒烟 **24/24**、`git diff --check` 通过。
+
+---
+
+## v2.1.5 登录态导入补强（2026-12-18）
+
+- ChatAnywhere 从 `chatanywhere-session` 的 JSON 中提取嵌套 `accessToken`，白名单 origin 精确匹配 `https://chatanywhere.tech`；凭据仍只以 Bearer 引用，签到保持手动。
+- 浏览器登录态预览消息新增“未发现登录态”站点清单，避免只显示已有候选而误以为所有站点都已扫描成功。
+- 现场核查：Chrome 当前配置中 OpenAstra / API.CN.COM / FreeGG / Sean AI / ChatAnywhere 均无 Cookie 与 localStorage 令牌，故预览只有原有 5 个账号；这是浏览器尚未登录，不是扫描失败。
+- 门禁：单测 **385/385**、静态检查 **299/299**、服务冒烟 **24/24**、`git diff --check` 通过。

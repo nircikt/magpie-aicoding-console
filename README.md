@@ -1,6 +1,6 @@
 # AI管理站
 
-magpie **page 插件**（不是 provider）。一个本地管理页面，集中管理 AI Coding 福利站点的账号、签到、额度与执行记录。当前版本 `2.1.4`。
+magpie **page 插件**（不是 provider）。一个本地管理页面，集中管理 AI Coding 福利站点的账号、签到、额度与执行记录。当前版本 `2.1.5`。
 
 ## 架构
 - `page/index.html` + `page/boot.js`：沙箱带路页，只通过 `window.magpie.service()` 跳到插件自托管服务，不直连网关、不含内联脚本。
@@ -24,7 +24,7 @@ UI 设计参照了 [whyour/qinglong](https://github.com/whyour/qinglong)（任�
 - `supported-server`（按站点与凭据类型执行）：AnyRouter / OpenAstra / API.CN.COM / FreeGG（New API）；OmniAi / 星驰API / ChatflowsAI / 轻享AI / AI福利站 / 贾维斯（Sub2API 变体）；AgentRouter（密码重登签到，开启 Turnstile 时只能手动；浏览器访问令牌仅查余额）；Sean AI（Cookie 会话，`/api/auth/me` + `/api/user/signin`）。
 - `manual-only`：KEY RUO（Telegram Bot）、ChatAnywhere（站点未提供公开签到接口，需在浏览器控制台手动领取）。
 
-站点注册表当前有 14 个站点，其中 11 个网页站点支持浏览器访问令牌扫描（新增 OpenAstra / API.CN.COM / FreeGG 三个 New API 站点）。New API 站点只接受实际非空的 `access_token` / `accessToken`（含 `user` 对象内）；只有网页用户资料或 Cookie 的登录状态不会伪造导入候选。KEY RUO 保持 Telegram 手动操作，ChatAnywhere 保持浏览器手动操作。
+站点注册表当前有 14 个站点，其中 12 个网页站点支持浏览器访问令牌扫描（新增 OpenAstra / API.CN.COM / FreeGG 三个 New API 站点，以及 ChatAnywhere 的 `chatanywhere-session` 嵌套 accessToken）。New API 站点只接受实际非空的 `access_token` / `accessToken`（含 `user` 对象内）；只有网页用户资料或 Cookie 的登录状态不会伪造导入候选。KEY RUO 保持 Telegram 手动操作，ChatAnywhere 保持浏览器手动操作。
 
 站点 origin、重置时刻按各站点实测表为准；ChatflowsAI 每日 12:00（北京时间）重置，其余每日 00:00 重置。
 
