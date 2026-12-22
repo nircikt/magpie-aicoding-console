@@ -562,3 +562,21 @@ test("host redaction set covers metadata refresh tokens (superset of token field
   assert.equal(result.accounts[0].account.label, "omniai · magpie")
   assert.equal(JSON.stringify(result).includes(secret), false)
 })
+
+test("CDP cookie whitelist is site-specific: ChatAnywhere keeps ca_console_rt, not New API cookies", async () => {
+  const origin = "https://chatanywhere.tech"
+  resetSockets((sock) => {
+    const msg = sock.sent.at(-1)
+    const payload = msg?.id === 1
+      ? { id: 1, result: { result: { value: { origin, values: {} } } } }
+      : { id: 2, result: { cookies: [
+        { name: "ca_console_rt", value: "ca-refresh-cookie", domain: "chatanywhere.tech", path: "/", expires: 1_800_000_000, secure: true, httpOnly: true },
+        { name: "new_api_refresh", value: "wrong-site-cookie", domain: "chatanywhere.tech", path: "/", expires: 1_800_000_000 },
+      ] } }
+    queueMicrotask(() => sock.emit("message", { data: JSON.stringify(payload) }))
+  })
+  const list = [{ type: "page", url: `${origin}/console/overview`, webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/page/ca" }]
+  const out = await defaultReadPages("http://127.0.0.1:9222", TraceSocket, listFetch(list))
+  assert.equal(out.length, 1)
+  assert.deepEqual(out[0].cookies.map((c) => c.name), ["ca_console_rt"])
+})

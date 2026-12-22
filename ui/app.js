@@ -4,6 +4,12 @@ const $ = (sel) => { try { return document.querySelector(sel) } catch { return n
 const $$ = (sel) => { try { return [...document.querySelectorAll(sel)] } catch { return [] } }
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]))
 const CAPABILITY_LABEL = { "supported-server": "可自动", experimental: "实验性", "manual-only": "需手动", "balance-only": "仅额度" }
+const SITE_CAP_DETAIL = {
+  "supported-server": "可自动（服务端自动签到）",
+  "balance-only": "仅额度（只刷新额度，签到需手动）",
+  "manual-only": "需手动（在浏览器中完成）",
+  experimental: "实验性（服务端签到，能力待校准）",
+}
 const TZ = "Asia/Shanghai"
 const HOUR_MS = 3600000
 const DAY_MS = 86400000
@@ -55,17 +61,29 @@ let actionResolve = null
 let editDirty = false
 let renderSeq = 0
 let firstPaintDone = false
+let tokenImportSiteId = null
+let tokenImportKind = null
+let tokenImportBusy = false
 const stalePanels = new Set()
 const modalStack = []
 let viewCache = { state: null, balances: null, lastHistory: null }
 const selectedAccounts = new Set()
-const OUTCOMES = { success: "签到成功", already: "已签到", ok: "正常", ready: "可用", idle: "尚未执行", inactive: "未启用", cancelled: "已取消", quota_exhausted: "额度用尽", disabled: "已停用", manual_required: "需手动完成", login_required: "需重新登录", failed: "失败", error: "错误", unsupported: "暂不支持", increased: "额度增加", confirmed: "服务端已确认", unknown: "证据不足", pending: "待复核", unconfirmed: "未确认", balance: "余额检查" }
+const OUTCOMES = { success: "签到成功", already: "已签到", ok: "正常", ready: "可用", idle: "尚未执行", inactive: "未启用", cancelled: "已取消", quota_exhausted: "额度用尽", disabled: "已停用", manual_required: "需手动完成", login_required: "需重新登录", region_blocked: "区域限制", failed: "失败", error: "错误", unsupported: "暂不支持", increased: "额度增加", confirmed: "服务端已确认", unknown: "证据不足", pending: "待复核", unconfirmed: "未确认", balance: "余额检查" }
 const outcomeLabel = (v) => OUTCOMES[v] || v || "尚未执行"
 const put = (id, html) => { const el = $(id); if (el) el.innerHTML = html }
 const valueOf = (id) => $(id)?.value || ""
 const sourceOf = (a) => a.hostAccount ? "host" : a.source === "browser" ? "browser" : "manual"
 const sourceLabel = (a) => ({ host: "magpie 宿主", browser: "浏览器导入", manual: "手动添加" }[sourceOf(a)])
 const siteName = (id) => current?.sites.find((s) => s.id === id)?.name || id || "—"
+// 站点允许粘贴的凭据类型：按 authKinds 决定，供 needsCookie 提示与详情入口共用。
+function sitePasteKinds(siteId) {
+  const site = siteById(current, siteId)
+  const kinds = Array.isArray(site?.authKinds) ? site.authKinds : []
+  const result = []
+  if (kinds.includes("bearer")) result.push("API 密钥")
+  if (kinds.includes("cookie") || kinds.includes("session")) result.push("Cookie")
+  return result
+}
 const isGood = (o) => ["success", "already", "ok", "ready"].includes(o)
 const empty = (title, note = "") => `<div class="empty"><b>${esc(title)}</b><p>${esc(note)}</p></div>`
 const skeleton = () => '<div class="empty skeleton" aria-hidden="true"><span class="skeleton-line"></span><span class="skeleton-line"></span><span class="skeleton-line"></span></div>'
@@ -301,15 +319,27 @@ function statusBadge(outcome) {
   return `<span class="badge ${cls}" title="${esc(outcome || "idle")}">${esc(outcomeLabel(outcome))}</span>`
 }
 
-function fmtQuota(value) {
-  if (typeof value !== "number" || !Number.isFinite(value)) return "—"
-  return "$" + (value / 500000).toFixed(2)
+function balanceMeta(siteId) {
+  const site = current?.sites?.find((s) => s.id === siteId)
+  const scale = Number.isFinite(site?.balanceScale) && site.balanceScale > 0 ? site.balanceScale : 500000
+  return {
+    scale,
+    symbol: typeof site?.balanceSymbol === "string" ? site.balanceSymbol : "$",
+    suffix: typeof site?.balanceSuffix === "string" ? site.balanceSuffix : "",
+  }
 }
-function fmtChange(value) {
+function fmtQuota(value, siteId) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—"
+  const unit = balanceMeta(siteId)
+  return unit.symbol + (value / unit.scale).toFixed(2) + unit.suffix
+}
+function fmtChange(value, siteId) {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—"
   const sign = value > 0 ? "+" : value < 0 ? "−" : ""
-  return sign + "$" + (Math.abs(value) / 500000).toFixed(2)
+  const unit = balanceMeta(siteId)
+  return sign + unit.symbol + (Math.abs(value) / unit.scale).toFixed(2) + unit.suffix
 }
+const unitKey = (siteId) => { const u = balanceMeta(siteId); return `${u.scale}|${u.symbol}|${u.suffix}` }
 function evidenceOf(record) {
   const before = typeof record.beforeQuota === "number" ? record.beforeQuota : null
   const after = typeof record.afterQuota === "number" ? record.afterQuota : null
@@ -355,7 +385,12 @@ function renderStats(state) {
   ].map(([name, value, note]) => `<div class="stat"><span>${esc(name)}</span><b>${esc(value)}</b><small>${esc(note)}</small></div>`).join(""))
   const latest = [...viewOf(state).balances.values()].filter((r) => state.accounts.some((a) => a.siteId === r.siteId && a.id === (r.account?.id || r.accountId)))
   const known = latest.filter((r) => Number.isFinite(r.afterQuota))
-  put("#balance-summary", `<div class="balance-total">${known.length ? esc(fmtQuota(known.reduce((sum, r) => sum + r.afterQuota, 0))) : "—"}</div><p>${known.length} / ${state.accounts.length} 个账号有余额快照</p><p class="hint">原始额度按 500,000 = $1 换算。仅每账号最新记录，非历史累加；不同站点额度不可互通。</p>${known.slice(0, 4).map((r) => `<div class="summary-row"><span>${esc(siteName(r.siteId))}</span><b>${esc(fmtQuota(r.afterQuota))}</b></div>`).join("")}`)
+  const units = new Set(known.map((r) => unitKey(r.siteId)))
+  const balanceTotal = !known.length ? "—" : units.size === 1 ? esc(fmtQuota(known.reduce((sum, r) => sum + r.afterQuota, 0), known[0].siteId)) : "多单位"
+  const balanceHint = units.size > 1
+    ? "各站点余额单位不同且不可互通，因此不合计为单一数字。仅展示每账号最新记录。"
+    : "原始额度按站点单位换算。仅每账号最新记录，非历史累加；不同站点额度不可互通。"
+  put("#balance-summary", `<div class="balance-total">${balanceTotal}</div><p>${known.length} / ${state.accounts.length} 个账号有余额快照</p><p class="hint">${esc(balanceHint)}</p>${known.slice(0, 4).map((r) => `<div class="summary-row"><span>${esc(siteName(r.siteId))}</span><b>${esc(fmtQuota(r.afterQuota, r.siteId))}</b></div>`).join("")}`)
   put("#todos", pending.length ? pending.slice(0, 6).map((a) => `<div class="summary-row"><div><b>${esc(a.label)}</b><small>${esc(siteName(a.siteId))} · ${a.hasSecret ? "待执行验证" : "需要登录凭据"}</small></div><button type="button" data-quick-checkin="${esc(a.id)}">签到</button></div>`).join("") : empty(state.accounts.length ? "今日没有待办" : "先添加一个账号", "已停用账号不会计入待办。"))
   put("#anomalies", exceptions.length ? groupSimilar(exceptions, (h) => `${h.siteId}|${h.outcome}|${h.message || h.reason || ""}`).slice(0, 5).map((g) => {
     const h = g.rows[0]
@@ -398,8 +433,9 @@ function renderSites(state) {
   put("#sites", state.sites.map((s) => {
     const active = s.id === state.selectedSiteId ? " active" : ""
     const done = Object.values(s.completed || {}).filter((d) => d === periodKey(Date.now(), s.resetHour ?? 0)).length
+    const capLabel = CAPABILITY_LABEL[s.capability] || s.capability
     return `<button type="button" class="site${active}" data-site="${esc(s.id)}">
-      <div class="name">${esc(s.name)} <span class="cap cap-${esc(s.capability)}">${esc(CAPABILITY_LABEL[s.capability] || s.capability)}</span></div>
+      <div class="name">${esc(s.name)} <span class="cap cap-${esc(s.capability)}">${esc(capLabel)}</span></div>
       <div class="meta">${esc(s.id)} · ${s.accounts} 个账号 · ${esc(s.protocol)}</div>
       <div class="site-progress"><strong>${done}<small> / ${s.accounts} 今日完成</small></strong>${statusBadge(s.lastResult?.outcome)}</div>
       <div class="meta">下次：${s.nextAt ? esc(fmtTime(s.nextAt)) : "未安排"}</div>
@@ -453,8 +489,16 @@ async function openSiteUrl(siteId, href) {
     if (imported || updated) {
       toast(`已打开并读取登录态：新增 ${imported}，更新 ${updated}`, "ok")
       await render()
+    } else if (read?.needsCookie) {
+      // 按该站点 authKinds 给出可粘贴的凭据类型，而不是一律让贴 API 密钥。
+      const kinds = sitePasteKinds(siteId)
+      tokenImportSiteId = siteId
+      tokenImportKind = kinds.includes("cookie") ? "cookie" : "bearer"
+      renderDetail(current || { sites: [] })
+      toast(`该站点用 HttpOnly Cookie 登录，普通 Chrome 后台读不到。请在站点复制${kinds.length ? kinds.join(" 或 ") : "凭据"}，再回到本页粘贴导入。`, "warn")
     } else {
-      toast(read?.message || "已打开站点；未发现可导入的登录态", "warn")
+      const kinds = sitePasteKinds(siteId)
+      toast((read?.message || "已打开站点；未发现可导入的登录态") + (kinds.length ? `；可粘贴${kinds.join(" 或 ")}导入` : ""), "warn")
     }
   } catch (error) {
     toast(`打开失败：${error.message}`, "bad")
@@ -487,9 +531,20 @@ function renderDetail(state) {
   const canCheckin = ["supported-server", "experimental"].includes(site.capability)
   const canBalance = Boolean(site.balancePath)
   const href = openUrlOf(site)
+  const kinds = Array.isArray(site.authKinds) ? site.authKinds : []
+  const supportsBearer = kinds.includes("bearer")
+  const supportsCookie = kinds.includes("cookie") || kinds.includes("session")
+  const capability = SITE_CAP_DETAIL[site.capability] || CAPABILITY_LABEL[site.capability] || site.capability
+  const importGuide = supportsBearer && supportsCookie
+    ? "粘贴 API 密钥或 Cookie 均可；HttpOnly Cookie 无法后台读取时优先粘贴 Cookie，或启动调试浏览器。"
+    : supportsBearer
+      ? "粘贴 API 密钥；若站点启用 HttpOnly Cookie 且无 API 密钥，可启动调试浏览器读取。"
+      : supportsCookie
+        ? "粘贴 Cookie 会话；HttpOnly Cookie 无法后台读取，可启动调试浏览器读取。"
+        : "该站点不支持粘贴凭据，请在浏览器中完成登录态相关操作。"
   put("#detail", `
     <div class="detail-head"><b>${esc(site.name)}</b> ${statusBadge(last?.outcome)}</div>
-    <div class="meta">${esc(site.origin)} · ${esc(site.protocol)} · ${esc(CAPABILITY_LABEL[site.capability] || site.capability)}${site.verified ? "" : " · 未校准"}</div>
+    <div class="meta">${esc(site.origin)} · ${esc(site.protocol)} · ${esc(capability)}${site.verified ? "" : " · 未校准"}</div>
     <p class="hint">${esc(site.scheduleNote || "")}</p>
     ${heartbeat(site, state)}
     <dl class="kv">
@@ -498,13 +553,76 @@ function renderDetail(state) {
       <dt>下次自动</dt><dd>${site.nextAt ? esc(fmtTime(site.nextAt)) : "—"}</dd>
       <dt>失败重试</dt><dd>${site.retryAt ? esc(fmtTime(site.retryAt)) : "—"}</dd>
       <dt>额度复核</dt><dd>${site.reviewAt ? esc(fmtTime(site.reviewAt)) : "—"}</dd>
+      <dt>凭据导入方式</dt><dd>${esc(importGuide)}</dd>
       <dt>最近结果</dt><dd>${last ? `${esc(outcomeLabel(last.outcome))} · ${esc(fmtTime(last.timestamp))}${last.message ? " · " + esc(last.message) : ""}` : "尚无记录"}</dd>
     </dl>
     <div class="actions">
       ${canCheckin ? `<button type="button" data-act="site-checkin" data-site-id="${esc(site.id)}">立即签到</button>` : '<span class="hint">该站点需在浏览器中手动完成</span>'}
       ${canBalance ? `<button type="button" data-act="site-balance" data-site-id="${esc(site.id)}">刷新额度</button>` : ""}
       ${href ? `<button type="button" data-act="open-site" data-site-id="${esc(site.id)}" data-url="${esc(href)}">打开并读取登录态 ↗</button>` : ""}
-    </div>`)
+      ${supportsBearer ? `<button type="button" data-act="start-import-token" data-site-id="${esc(site.id)}" data-kind="bearer">粘贴 API 密钥导入</button>` : ""}
+      ${supportsCookie ? `<button type="button" data-act="start-import-token" data-site-id="${esc(site.id)}" data-kind="cookie">粘贴 Cookie 导入</button>` : ""}
+    </div>
+    <p class="hint">一键读取会先打开站点并轮询本机登录态，命中即自动导入且只回显新增/更新数量；Token、Cookie 与密码不会出现在页面或提示中。</p>`)
+  if (tokenImportSiteId === site.id && (supportsBearer || supportsCookie)) {
+    // 按站点能力校正表单类型：站点不支持的类型不得回退成另一种入口。
+    const formKind = tokenImportKind === "cookie" && supportsCookie ? "cookie" : tokenImportKind === "bearer" && supportsBearer ? "bearer" : supportsBearer ? "bearer" : "cookie"
+    const box = document.createElement("form")
+    box.id = "token-import-form"
+    box.className = "form"
+    box.innerHTML = formKind === "bearer"
+      ? `<label for="token-import-secret">API 密钥（Bearer Token）</label><input id="token-import-secret" type="password" autocomplete="off" placeholder="粘贴站点 API 密钥，例如 sk-..." spellcheck="false"><div class="actions"><button type="button" class="primary" data-act="import-token" data-site-id="${esc(site.id)}" data-kind="bearer" ${tokenImportBusy ? "disabled" : ""}>${tokenImportBusy ? "正在保存并验证…" : "保存并验证额度"}</button><button type="button" data-act="cancel-import-token">取消</button></div><p class="hint">适用于支持 API 密钥 / Bearer 的站点；New API 站点的 HttpOnly Cookie 登录也可用此方式。密钥只保存在本机服务，不会显示在页面或日志里。</p>`
+      : `<label for="token-import-secret">Cookie 会话</label><input id="token-import-secret" type="password" autocomplete="off" placeholder="粘贴完整 Cookie，例如 name=value; other=value" spellcheck="false"><div class="actions"><button type="button" class="primary" data-act="import-token" data-site-id="${esc(site.id)}" data-kind="cookie" ${tokenImportBusy ? "disabled" : ""}>${tokenImportBusy ? "正在保存并验证…" : "保存并验证额度"}</button><button type="button" data-act="cancel-import-token">取消</button></div><p class="hint">适用于只支持 Cookie 会话的站点（如 Sean AI）。可从调试浏览器读取，或在浏览器开发者工具 Application → Cookies 中复制该站点 Cookie。Cookie 只保存在本机服务，不会显示在页面或日志里。</p>`
+    document.querySelector("#detail")?.appendChild(box)
+    setTimeout(() => document.querySelector("#token-import-secret")?.focus(), 0)
+  }
+}
+
+async function importApiKey(siteId, kind = "bearer") {
+  if (tokenImportBusy || busy) return
+  const input = document.querySelector("#token-import-secret")
+  const token = String(input?.value || "").trim()
+  if (!token) { toast(kind === "cookie" ? "请先粘贴 Cookie" : "请先粘贴 API 密钥", "warn"); return }
+  const credentialKind = kind === "cookie" ? "cookie" : "bearer"
+  tokenImportBusy = true
+  setBusy(true)
+  try {
+    const site = current?.sites?.find((s) => s.id === siteId)
+    const result = await api("/api/accounts", { method: "POST", body: JSON.stringify({ siteId, label: `${site?.name || siteId} ${credentialKind === "cookie" ? "Cookie" : "API"}`, credential: { kind: credentialKind, value: token } }) })
+    if (input) input.value = ""
+    tokenImportSiteId = null
+    tokenImportKind = null
+    toast(`正在保存并验证${credentialKind === "cookie" ? " Cookie" : " API 密钥"}…`, "info")
+    await render()
+    const accountId = result?.account?.id
+    if (accountId) {
+      try {
+        const check = await api("/api/balance", { method: "POST", body: JSON.stringify({ accountIds: [accountId] }) })
+        const outcome = check.results?.[0]
+        const ok = outcome && ["ok", "done", "completed", "success", "ready"].includes(String(outcome.outcome || "").toLowerCase())
+        const hardFailure = ["login_required", "verification_required", "interface_changed"].includes(String(outcome?.outcome || "").toLowerCase())
+        if (!ok && hardFailure) {
+          try {
+            await api(`/api/accounts/${encodeURIComponent(accountId)}`, { method: "DELETE" })
+            toast(`未通过验证，已撤销保存：${outcome?.message || outcome?.outcome || "凭据无效"}`, "bad")
+          } catch (deleteError) {
+            toast(`未通过验证，且撤销保存失败：${deleteError.message}`, "bad")
+          }
+          await render()
+          return
+        }
+        toast(ok ? "验证成功：额度已更新" : `已保存；额度验证结果：${outcome ? (outcome.message || outcome.outcome || "未知") : "无返回"}`, ok ? "ok" : "warn")
+      } catch (error) {
+        toast(`已保存；验证暂未成功：${error.message}`, "warn")
+      }
+      await render()
+    }
+  } catch (error) {
+    toast(`导入失败：${error.message}`, "bad")
+  } finally {
+    tokenImportBusy = false
+    setBusy(false)
+  }
 }
 
 function sortHeader(field, label, numeric = false) {
@@ -523,7 +641,7 @@ function renderAccounts(state) {
     return `<tr><td><input type="checkbox" data-select-account="${esc(a.id)}" aria-label="选择 ${esc(a.label)}" ${selectedAccounts.has(a.id) ? "checked" : ""}></td>
       <td><b class="cell-label" title="${esc(a.label)}">${esc(a.label)}</b><small>${esc(a.group || "未分组")}</small><div class="tags">${(a.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>${a.note ? `<small class="cell-note" title="${esc(a.note)}">${esc(a.note)}</small>` : ""}</td>
       <td>${esc(siteName(a.siteId))}<small>${esc(sourceLabel(a))} · ${esc(a.credentialKind)}</small></td>
-      <td class="numeric">${esc(fmtQuota(quota?.afterQuota))}<small>${quota ? esc(fmtTime(quota.timestamp)) : "尚未检查"}</small></td>
+      <td class="numeric">${esc(fmtQuota(quota?.afterQuota, a.siteId))}<small>${quota ? esc(fmtTime(quota.timestamp)) : "尚未检查"}</small></td>
       <td><span class="badge ${a.enabled !== false ? "ok" : "info"}">${a.enabled !== false ? "启用" : "停用"}</span> ${completionOf(a, state) ? '<span class="badge ok">今日完成</span>' : ""} ${expiryBadge(a)}<small>${a.hasSecret ? "凭据已保存，非登录证明" : "无可用凭据"}</small><small>${last ? `${esc(outcomeLabel(last.outcome))} · ${esc(fmtTime(last.timestamp))}` : quota ? `余额最近验证 · ${esc(fmtTime(quota.timestamp))}` : "尚未验证登录"}</small></td>
       <td><div class="row-actions"><button type="button" data-drawer-account="${esc(a.id)}">详情</button><button type="button" data-account-balance="${esc(a.id)}">余额</button><button type="button" data-account-checkin="${esc(a.id)}">签到</button><button type="button" data-account-toggle="${esc(a.id)}">${a.enabled !== false ? "停用" : "启用"}</button><button type="button" data-account-edit="${esc(a.id)}">编辑</button><button type="button" data-del="${esc(a.id)}" class="danger">删除</button></div></td></tr>`
   }).join("")}</tbody></table>` : empty(state.accounts.length ? "没有匹配的账号" : "还没有账号", state.accounts.length ? "调整搜索、快捷筛选或分组标签条件。" : "在下方手动添加，或先预览宿主与浏览器登录态。"))
@@ -584,7 +702,10 @@ function renderLedger(state) {
   const rows = filteredRecords(state.quotaLedger || [], "ledger", "apiStatus")
   const changes = rows.map((r) => { const ev = evidenceOf(r); return ev.creditChange ?? ev.balanceChange }).filter((v) => typeof v === "number")
   const total = changes.reduce((sum, v) => sum + v, 0)
-  put("#ledger-summary", `<div><span>记录数</span><b>${rows.length}</b></div><div class="${total > 0 ? "up" : total < 0 ? "down" : ""}"><span>额度变化合计</span><b>${rows.length ? esc(fmtChange(total)) : "—"}</b></div><div><span>有变化记录</span><b>${changes.filter((v) => v !== 0).length}</b></div><div><span>站点</span><b>${new Set(rows.map((r) => r.siteId)).size}</b></div>`)
+  const changedRows = rows.filter((r) => { const ev = evidenceOf(r); return Number.isFinite(ev.creditChange ?? ev.balanceChange) })
+  const changeUnits = new Set(changedRows.map((r) => unitKey(r.siteId)))
+  const changeTotal = !changedRows.length ? "—" : changeUnits.size === 1 ? esc(fmtChange(total, changedRows[0].siteId)) : "多单位"
+  put("#ledger-summary", `<div><span>记录数</span><b>${rows.length}</b></div><div class="${total > 0 ? "up" : total < 0 ? "down" : ""}"><span>额度变化合计</span><b>${changeTotal}</b></div><div><span>有变化记录</span><b>${changes.filter((v) => v !== 0).length}</b></div><div><span>站点</span><b>${new Set(rows.map((r) => r.siteId)).size}</b></div>`)
   if (!rows.length) { put("#ledger", '<p class="hint">暂无额度记录。签到成功或刷新额度后会出现签到前后余额与证据。</p>'); return }
   const shown = rows.slice(0, 300)
   const hasBefore = shown.some((r) => Number.isFinite(r.beforeQuota))
@@ -594,8 +715,8 @@ function renderLedger(state) {
     const change = ev.creditChange ?? ev.balanceChange
     return `<tr>
       <td>${esc(r.day)}</td><td>${esc(siteName(r.siteId))}</td><td>${esc(r.account?.username || r.account?.id || "—")}</td>
-      ${hasBefore ? `<td class="numeric">${esc(fmtQuota(r.beforeQuota))}</td>` : ""}<td class="numeric">${esc(fmtQuota(r.afterQuota))}</td>
-      ${hasChange ? `<td class="numeric">${esc(fmtChange(change))}</td>` : ""}<td><span class="badge ev-${esc(ev.kind)}">${esc(outcomeLabel(ev.kind))}</span></td>
+      ${hasBefore ? `<td class="numeric">${esc(fmtQuota(r.beforeQuota, r.siteId))}</td>` : ""}<td class="numeric">${esc(fmtQuota(r.afterQuota, r.siteId))}</td>
+      ${hasChange ? `<td class="numeric">${esc(fmtChange(change, r.siteId))}</td>` : ""}<td><span class="badge ev-${esc(ev.kind)}">${esc(outcomeLabel(ev.kind))}</span></td>
       <td>${esc(outcomeLabel(r.apiStatus))}</td>
     </tr>`
   }).join("")
@@ -660,10 +781,10 @@ function renderDrawer(state) {
       <dt>凭据到期</dt><dd>${e ? `${esc(fmtTime(e.at))}（${e.level === "expired" ? "已过期" : `剩 ${e.days} 天`}）` : "未记录到期时间"}</dd>
       <dt>凭据更新</dt><dd>${a.credentialUpdatedAt ? esc(fmtTime(Date.parse(a.credentialUpdatedAt))) : "—"}</dd>
       <dt>创建 / 更新</dt><dd>${esc(fmtTime(Date.parse(a.createdAt)))} / ${esc(fmtTime(Date.parse(a.updatedAt)))}</dd>
-      <dt>最新余额</dt><dd>${esc(fmtQuota(quota?.afterQuota))}${quota ? ` · ${esc(fmtTime(quota.timestamp))}` : ""}</dd>
+      <dt>最新余额</dt><dd>${esc(fmtQuota(quota?.afterQuota, a.siteId))}${quota ? ` · ${esc(fmtTime(quota.timestamp))}` : ""}</dd>
     </dl></div>
     <div class="drawer-block"><h3>最近执行</h3><div class="timeline">${records.length ? records.map((h) => `<div class="timeline-row">${statusBadge(h.outcome)}<div>${esc(h.message || h.reason || "无附加说明")}<small>${esc(fmtTime(h.timestamp))}</small></div></div>`).join("") : '<p class="hint">还没有执行记录。</p>'}</div></div>
-    <div class="drawer-block"><h3>额度记录</h3><div class="timeline">${ledger.length ? ledger.map((r) => `<div class="timeline-row"><span class="badge ev-${esc(evidenceOf(r).kind)}">${esc(outcomeLabel(evidenceOf(r).kind))}</span><div>${esc(r.day)} · ${esc(fmtQuota(r.beforeQuota))} → ${esc(fmtQuota(r.afterQuota))}<small>${esc(fmtChange(evidenceOf(r).creditChange ?? evidenceOf(r).balanceChange))}</small></div></div>`).join("") : '<p class="hint">还没有额度快照。</p>'}</div></div>
+    <div class="drawer-block"><h3>额度记录</h3><div class="timeline">${ledger.length ? ledger.map((r) => `<div class="timeline-row"><span class="badge ev-${esc(evidenceOf(r).kind)}">${esc(outcomeLabel(evidenceOf(r).kind))}</span><div>${esc(r.day)} · ${esc(fmtQuota(r.beforeQuota, r.siteId || a.siteId))} → ${esc(fmtQuota(r.afterQuota, r.siteId || a.siteId))}<small>${esc(fmtChange(evidenceOf(r).creditChange ?? evidenceOf(r).balanceChange, r.siteId || a.siteId))}</small></div></div>`).join("") : '<p class="hint">还没有额度快照。</p>'}</div></div>
     <div class="drawer-block"><h3>操作</h3><div class="actions">
       <button type="button" data-drawer-act="checkin" data-id="${esc(a.id)}">签到</button>
       <button type="button" data-drawer-act="balance" data-id="${esc(a.id)}">检查余额</button>
@@ -1160,7 +1281,28 @@ async function importHost() {
 async function previewBrowser() {
   if (busy) return
   setBusy(true)
-  try { browserPreview = await api("/api/browser-accounts"); renderBrowserPreview() }
+  try {
+    const data = await api("/api/browser-accounts")
+    const ids = (data.accounts || []).filter((item) => item.reason === "available").map((item) => item.id || item.account?.id).filter(Boolean)
+    if (ids.length && data.scanId) {
+      try {
+        const result = await api("/api/browser-accounts/import", { method: "POST", body: JSON.stringify({ scanId: data.scanId, ids }) })
+        browserPreview = null
+        if ($("#browser-import")) $("#browser-import").hidden = true
+        put("#browser-preview-list", `<p class="notice ok">已读取并导入 ${ids.length} 个浏览器登录态：新增 ${Number(result.imported) || 0} 个，更新 ${Number(result.updated) || 0} 个，已存在 ${Number(result.existing) || 0} 个。${data.message ? `<br>${esc(data.message)}` : ""}</p>`)
+        toast(`已读取并导入 ${ids.length} 个浏览器登录态`, "ok")
+        await render()
+        return
+      } catch (importError) {
+        browserPreview = data
+        renderBrowserPreview()
+        toast(`自动导入失败，请手动勾选：${importError.message}`, "bad")
+        return
+      }
+    }
+    browserPreview = data
+    renderBrowserPreview()
+  }
   catch (error) { put("#browser-preview-list", `<p class="notice bad">扫描失败：${esc(error.message)}</p>`); if ($("#browser-import")) $("#browser-import").hidden = true }
   finally { setBusy(false) }
 }
@@ -1464,6 +1606,19 @@ $("#detail")?.addEventListener("click", async (event) => {
   const button = event.target.closest?.("[data-act]")
   if (!button) return
   const siteId = button.dataset.siteId
+  if (button.dataset.act === "start-import-token") {
+    tokenImportSiteId = siteId
+    tokenImportKind = button.dataset.kind === "cookie" ? "cookie" : "bearer"
+    renderDetail(current || { sites: [] })
+    return
+  }
+  if (button.dataset.act === "cancel-import-token") {
+    tokenImportSiteId = null
+    tokenImportKind = null
+    renderDetail(current || { sites: [] })
+    return
+  }
+  if (button.dataset.act === "import-token") return importApiKey(siteId, button.dataset.kind || "bearer")
   if (button.dataset.act === "open-site") return openSiteUrl(button.dataset.siteId, button.dataset.url)
   if (button.dataset.act === "copy-site-url") return copySiteUrl(document.querySelector('[data-open-link-fallback] textarea')?.value || "")
   if (button.dataset.act === "site-checkin") return runCheckin({ siteId })

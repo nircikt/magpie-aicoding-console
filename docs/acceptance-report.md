@@ -1,6 +1,7 @@
-# AI管理站 v2.0.0 验收报告
+# AI管理站 验收报告（累计至 v2.5.1）
 
 日期：2026-12-16（Asia/Singapore）
+最新更新：2026-12-20（v2.5.1 六站逆向结论与实现对照）
 仓库：github.com/nircikt/magpie-aicoding-console
 提交：e88b208（v2 重写）+ 后续 docs 提交
 环境：Windows 11 / magpie 0.1.6157 / Node v24.14.0
@@ -135,3 +136,70 @@
 - OpenAstra 签到入口更新为 `https://www.openastra.cloud/profile`，仍复用已注册的 `openastra` origin 与 New API 协议。
 - 浏览器登录态扫描支持 NBAPI 的 `auth_token` / `auth_user` 存储形状；站点总数 14→16，可扫描网页站点 12→14。
 - 门禁：单测 **391/391**、静态检查 **308/308**、服务冒烟 **24/24**、`git diff --check` 通过。
+
+---
+
+## v2.5.0 AgentRouter / Sean AI / ChatAnywhere 特性修复（2026-12-19）
+
+- 站点详情新增通用凭据导入：支持 Bearer 的站点显示「粘贴 API 密钥导入」，仅支持 Cookie 的站点（如 Sean AI）显示「粘贴 Cookie 导入」；保存后自动刷新额度验证。
+- AgentRouter：确认公开状态 `turnstile_check=false`，账号密码重登路径可用；宿主适配器允许导入 AgentRouter 访问令牌作为余额查询凭据（不再标记 unsupported_protocol），签到仍要求独立保存账号密码，Bearer 不会伪造签到成功。
+- Sean AI：`seanai-checkin` 新增 `userPassword` 登录路径，`POST /api/auth/login` 成功后复用 Set-Cookie 会话，再按 `hasSignedInToday` 决定是否 `POST /api/user/signin`；probe 只登录并读取额度，绝不签到。原有 Cookie 会话路径保留，并支持在站点详情粘贴 Cookie。
+- ChatAnywhere：站点实际无每日签到接口；`manual-only` 保持不自动签到，但新增 `POST /console/overview` 的 Bearer 余额读取（`balanceMethod=POST`、`quotaFields=["balance"]`），并修正站点说明为 7 天点数 / 24 小时请求数的免费额度与 GitHub 绑定领取。
+- 测试：新增 Sean AI 账号密码登录签到、probe 不签到、ChatAnywhere 概览余额读取、AgentRouter 宿主令牌导入用例。
+
+---
+
+## v2.5.1 浏览器登录态读取收敛（2026-12-20）
+
+- “读取并导入登录态”改为扫描后自动导入全部可读候选，不再要求用户在列表下方二次点击；导入后站点卡片立即显示账号数。
+- 站点卡片无账号时徽标改为“待导入”，不再显示“可自动”造成误解。
+- 扫描提示区分“未登录”和“登录态不可后台读取”：HttpOnly Cookie / 网页内存会话会明确提示使用站点详情的 API 密钥 / Cookie 导入或调试浏览器，而不是笼统要求重新登录。
+- 站点详情粘贴密钥后先验证额度；遇到 `login_required` / `verification_required` / `interface_changed` 会撤销刚刚新增的无效账号，避免留下坏凭据。
+- 调试浏览器启动列表补齐 OpenAstra、API.CN.COM、FreeGG、淘淘AI、NBAPI、ChatAnywhere、Sean AI、KEY RUO，共 16 个站点入口。
+
+---
+
+## v2.5.1 六站逆向结论与实现对照（2026-12-20）
+
+本节把 AnyRouter、OpenAstra、API.CN.COM、FreeGG、淘淘AI、ChatAnywhere 六站的逆向结论与当前实现逐项对齐。事实源为 `lib/sites.mjs` 注册表，执行层为 `lib/checkin.mjs`、`lib/protocols/newapi.mjs`、`lib/protocols/bearer.mjs`、`lib/scheduler.mjs`；本节的核对与文档更新只改 `README.md` 和 `docs/acceptance-report.md`，未改任何代码逻辑，也不包含任何凭据。
+
+### 1. 六站协议矩阵
+
+五站 New API（AnyRouter / OpenAstra / API.CN.COM / FreeGG / 淘淘AI）共用 `newapi` 适配器：鉴权 → `GET /api/user/self` → `GET /api/user/checkin?month=YYYY-MM` 只读确认 → `POST /api/user/checkin`（404 回退 `POST /api/user/sign_in`）→ 最多 3 次回读额度复核。`checkin_enabled=false`、`data.enabled=false` 或 disabled 文案均判 `disabled`，不占位、不发 POST。
+
+| 站点 | origin | 登录方式 | 会话存储 | 签到接口 | 签到开关 | Turnstile | 余额接口 | 自动签到能力 |
+|---|---|---|---|---|---|---|---|---|
+| AnyRouter | `https://anyrouter.top` | New API 账号；`bearer` 访问令牌或 `cookie` 会话 | HttpOnly Cookie `new_api_refresh` / `session`（Local Storage 仅 legacy 残留）；全站阿里云 ESA WAF，自动请求需导入含 `acw_sc__v2`（及 `acw_tc` / `cdn_sec_tc`）的整段浏览器 Cookie | 读 `GET /api/user/checkin?month=YYYY-MM`；写 `POST /api/user/checkin`（404 回退 `POST /api/user/sign_in`）；Cookie 先 `POST /api/user/auth/refresh` 换 access_token（旧版回退 `New-Api-User`） | 开启（`/api/user/self` 的 `checkin_enabled` 非 `false`，签到状态 `enabled` 非 `false`） | 未标注 Turnstile；受阿里云 ESA WAF 挑战，被挑战时改为浏览器手动签到 | `GET /api/user/self` → `quota` / `used_quota` | 可自动（`supported-server`，进入每日调度；WAF 挑战时降级手动） |
+| OpenAstra | `https://www.openastra.cloud` | New API 账号；`bearer` 或 `cookie` | HttpOnly Cookie `new_api_refresh` / `session`；Local Storage 仅 legacy 残留 | 同 New API 族（读 `GET /api/user/checkin?month=`，写 `POST /api/user/checkin`，404 回退 `/api/user/sign_in`） | 开启（New API 签到接口已确认启用） | 未标注（无） | `GET /api/user/self` → `quota` / `used_quota` | 可自动（`supported-server`） |
+| API.CN.COM | `https://api.cn.com` | New API 账号；`bearer` 或 `cookie` | HttpOnly Cookie `new_api_refresh` / `session` | New API 同族端点，但站点 `turnstile_check=true`：签到 POST 必须带真实 Turnstile token，纯 HTTP 无法完成 | 开启但受 Turnstile 限制（`balance-only` 不尝试签到） | 是（`turnstile_check=true`） | `GET /api/user/self` → `quota` / `used_quota` | 不可自动（`balance-only`：只刷新额度；签到请在浏览器手动完成） |
+| FreeGG | `https://freegg.app` | New API 账号；`bearer` 或 `cookie` | HttpOnly Cookie `new_api_refresh` / `session` | New API 同族端点；站点当前 `checkin_enabled=false`，签到会返回 disabled，不占位、不发 POST | 关（`checkin_enabled=false`） | 未标注（无） | `GET /api/user/self` → `quota` / `used_quota` | 不可自动（`balance-only`：只刷新额度；站点开启签到并实测成功后再改回自动） |
+| 淘淘AI | `https://aittbb.com` | New API 账号；`bearer` 或 `cookie` | HttpOnly Cookie `new_api_refresh` / `session` | New API 同族端点；站点当前 `checkin_enabled=false`，签到会返回 disabled，不占位、不发 POST | 关（`checkin_enabled=false`） | 未标注（无） | `GET /api/user/self` → `quota` / `used_quota` | 不可自动（`balance-only`：只刷新额度；站点开启签到并实测成功后再改回自动） |
+| ChatAnywhere | `https://chatanywhere.tech` | 浏览器登录（`browserOnly`）或 `bearer` 访问令牌 | Local Storage `chatanywhere-session`（JSON，嵌套 `accessToken` / `expiresAt` / `user`）；新版前端登录态在 HttpOnly Cookie `ca_console_rt` | **无每日签到接口**；`manual-only` 适配器直接返回 `manual_required`（`openPath=/console/overview`），不发起任何上游请求 | 不适用（无签到开关） | 不适用（未标注） | `POST /api/console/overview`（Bearer；`{code:0,data}` 信封，取 `data.balance`；`code` 40100/40101/40102 判 `login_required`） | 不可自动签到；仅额度读取（`manual-only`）。免费额度为 7 天点数 / 24 小时请求数，免费 Key 需在网页绑定 GitHub 领取 |
+
+**ChatAnywhere 结论（单独强调）**：站点没有每日签到接口，只有额度。`capability: "manual-only"`、`protocol: "manual-only"`；`checkin` 恒返回 `manual_required` 且零上游请求（`tests/new-sites.test.mjs` 的 “ChatAnywhere reports manual_required without issuing a POST” 断言 `record.length === 0`）；`readBalance` 以 Bearer 调 `POST https://chatanywhere.tech/api/console/overview`，从 `data.balance` 取额度（`tests/protocol-integrity.test.mjs` 断言请求 URL 为 `https://chatanywhere.tech/api/console/overview`；`tests/new-sites.test.mjs` 断言 `POST`、`Bearer` 头与 `balanceQuota=12.5`）。`/console/overview` 仅是「打开页面」的浏览器入口，不是签到写接口。
+
+### 2. 能力分级与实现落点
+
+- 版本 `2.5.1`，站点总数 16：`supported-server` 11（AnyRouter、OpenAstra、NBAPI、OmniAi、星驰API、ChatflowsAI、AgentRouter、轻享AI、AI福利站、贾维斯、Sean AI）、`balance-only` 3（API.CN.COM、FreeGG、淘淘AI）、`manual-only` 2（KEY RUO、ChatAnywhere）。网页可扫描站点 14 个。
+- `lib/checkin.mjs`：`operation !== "probe"` 且 `capability === "balance-only"` 时直接返回 `inactive`（`detail: "balance_only"`），绝不发签到写请求；`probe`（刷新额度）不受影响。
+- `lib/scheduler.mjs`：`AUTOMATABLE = {"supported-server", "experimental"}`；`balance-only` / `manual-only` 不进入每日自动签到、重试与 `nextDue`。
+- `lib/protocols/newapi.mjs`：`probe` 在 claim 之前返回，只读 `GET /api/user/self`；`user.checkin_enabled === false` 或签到状态 `enabled === false` 时返回 `disabled`；`already` 只按服务端确认日匹配签到记录；签到成功后最多 3 次回读 `quota` / `used_quota` 计算 `creditChange = (after-before) + (usedAfter-usedBefore)`。
+- `lib/protocols/bearer.mjs`：`manual-only` 的 `checkin` 返回 `manual_required`；`readBalance` 按 `balanceMethod`（ChatAnywhere 为 `POST`，其余默认 `GET`）与 `quotaFields: ["balance"]` 解析 `{code,data}` 信封，`code` 40100/40101/40102 映射为 `login_required`。
+- 历史口径修正：v2.1.4 曾把 API.CN.COM、FreeGG 与 OpenAstra 并列为“均支持签到”；v2.3.0 曾把淘淘AI 记为“开启签到后自动生效”。按后续实测，API.CN.COM 受 `turnstile_check=true` 限制、FreeGG 与淘淘AI 的 `checkin_enabled=false`，三站现均为 `balance-only`，只刷新额度，不自动签到；AnyRouter 与 OpenAstra 保持 `supported-server`。
+
+### 3. 浏览器登录态导入路径
+
+| 路径 | 适用场景 | 实现与边界 |
+|---|---|---|
+| 调试浏览器 CDP | 备用/兜底：需要读取 HttpOnly Cookie 或 Local Storage 无可用令牌时 | `lib/browser-accounts.mjs` 只连本机 loopback 调试地址（默认 `http://127.0.0.1:9222`，发现端口 9222 / 9333）：`GET /json/list` → 仅精确匹配已注册 origin 的标签页 → WebSocket `Runtime.evaluate` 读取固定白名单键（`auth_token` / `access_token` / `accessToken` / `token` / `auth_user` / `user` / `expires_at` 等，ChatAnywhere 另读 `chatanywhere-session`），再用 `Network.getCookies` 读取 HttpOnly Cookie。不读 password / refresh / 整库；连接 5s、求值 8s 超时，最多 40 页。`lib/browser-launch.mjs` 的「启动调试浏览器」以 `--remote-debugging-port=9222 --user-data-dir=<独立配置目录>` 启动本机 Chrome/Edge（端口已有可用 CDP 实例则复用），可「接管现有 Chrome 登录态」（复制为 best effort，随后立即扫描预览），并生成桌面快捷方式。 |
+| Local Storage 直读 | 默认路径：普通 Chrome/Edge 已登录目标站点 | `lib/local-browser-accounts.mjs` 在 worker 线程直接只读本机 Chrome/Edge 配置目录下 `Local Storage/leveldb` 的 `*.log` / `*.ldb`（`Default` / `Profile N` / `Guest Profile` 及任何含 `Local Storage/leveldb` 的目录），按精确 origin 解析 `_<origin>\0…` 键，只取白名单键；不启动浏览器、不读密码库、不访问站点。本机结果优先，CDP 只补本地未覆盖的 origin。 |
+| HttpOnly Cookie | New API 五站与 ChatAnywhere：网页登录态在 HttpOnly Cookie，本地磁盘直读读不到 | 仅当 Local Storage 令牌缺失、过短或已过期（`localUsable=false`）时回退：从调试浏览器 `Network.getCookies` 取 Cookie 拼成 `Cookie` 头，作为 `kind: "cookie"` 凭据导入，到期时间取所选用途 Cookie 的最早 `expires`。New API 五站允许 `new_api_refresh` / `session` / `token` / `auth_token` / `access_token` / `acw_sc__v2` / `acw_sc__v3` / `acw_tc` / `cdn_sec_tc` / `cf_clearance` / `__jsluid_s` / `__jsl_clearance_s` / `ca_console_rt`（AnyRouter 必须带 `acw_sc__v2` 等 WAF Cookie）；ChatAnywhere 只允许 `ca_console_rt`。普通 Chrome 的后台扫描读不到 HttpOnly Cookie，会明确提示改用站点详情粘贴或调试浏览器。 |
+| 粘贴 API / Cookie | 任意时刻的手动兜底：站点详情「粘贴 API 密钥导入」/「粘贴 Cookie 导入」 | 支持 Bearer 的站点显示「粘贴 API 密钥导入」（New API 五站、ChatAnywhere 等）；仅支持 Cookie 的站点（如 Sean AI）显示「粘贴 Cookie 导入」。保存后立即调用额度接口验证；遇到 `login_required` / `verification_required` / `interface_changed` 会撤销刚新增的无效账号。密钥/Cookie 只保存在本机凭据文件，不显示在页面、日志或历史中。 |
+
+扫描结果：v2.5.1 起「读取并导入登录态」在扫描后自动导入全部可读候选；空结果会列出「未读到可导入的 Local Storage 令牌」的站点并区分「未登录」与「HttpOnly Cookie / 网页内存会话不可后台读取」。站点卡片无账号时徽标显示「待导入」，不再显示「可自动」。
+
+### 4. 文档核对时的门禁快照（2026-12-20，未改代码）
+
+- `node --test tests/*.test.mjs`：**405 项 / 404 通过 / 1 失败**。唯一失败为 `tests/new-sites.test.mjs` 的 “requested sites are registered with verified endpoints”：期望 FreeGG `checkinPath=/dashboard/overview`，而当前 `lib/sites.mjs` 注册表已改为 `/profile`（`actual: '/profile'`, `expected: '/dashboard/overview'`）。这是代码/测试同步项，不在文档 agent 的改动范围内，需另行修正测试期望或注册表。
+- `node scripts/check.mjs`：首轮 **362 项检查通过**（含静态契约、编码、无本机绝对路径）；随后并发会话写入的未跟踪临时目录 `tmp/probe-js/chunks/*.js` 触发 `no U+FFFD` 失败（两个文件），与本次文档改动及跟踪文件无关。该脚本会扫描工作区全部文件（含未跟踪临时目录），待其他会话清理其临时产物后复跑即可恢复通过。
+- 本次仅修改 `README.md` 与 `docs/acceptance-report.md`；`git diff --check` 通过；未创建 commit，未输出任何凭据。

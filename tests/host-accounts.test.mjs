@@ -44,11 +44,14 @@ test("sk inference keys and refresh-only credentials cannot masquerade as consol
   assert.deepEqual(result.skipped.map((s) => s.reason), ["inference_key_only", "inference_key_only", "host_refresh_required"])
 })
 
-test("AgentRouter and KeyRuo have actionable unsupported reasons, not false success", async () => {
+test("AgentRouter host access imports as balance-only bearer while KeyRuo stays manual", async () => {
   const adapter = createHostAccountsAdapter({ store: memoryStore(), readHostAccounts: async () => ({ agentrouter: { cookie: "session-private", ...auth("1") }, keyruo: auth("2") }) })
   const result = await adapter.importAccounts()
-  assert.equal(result.imported, 0)
-  assert.deepEqual(result.skipped.map((s) => s.reason), ["unsupported_protocol", "manual_only"])
+  assert.equal(result.imported, 1)
+  const imported = result.accounts.find((item) => item.reason === "imported")?.account
+  assert.equal(imported.siteId, "agentrouter")
+  assert.equal(imported.credentialKind, "bearer")
+  assert.deepEqual(result.skipped.map((s) => s.reason), ["manual_only"])
   assert.equal(JSON.stringify(result).includes("session-private"), false)
 })
 

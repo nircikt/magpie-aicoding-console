@@ -44,7 +44,7 @@ check(SITES.find((s) => s.id === "taotao")?.protocol === "newapi", "taotao is wi
 check(SITES.find((s) => s.id === "nbapi")?.protocol === "nbapi-checkin", "nbapi uses its dedicated protocol")
 
 // 结果枚举包含取消/手动/歧义相关状态。
-for (const outcome of ["success", "already", "cancelled", "manual_required", "login_required", "verification_required", "interface_changed"]) {
+for (const outcome of ["success", "already", "cancelled", "manual_required", "login_required", "verification_required", "interface_changed", "region_blocked"]) {
   check(OUTCOMES.includes(outcome), `outcome enum has ${outcome}`)
 }
 

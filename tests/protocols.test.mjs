@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { SITES } from "../lib/sites.mjs"
-import { checkAccount } from "../lib/checkin.mjs"
+import { checkAccount, probeBalance } from "../lib/checkin.mjs"
 import { createMemoryClaims } from "../lib/claims.mjs"
 import { scriptedFetch, fixedNow, baseAccount } from "./helpers.mjs"
 
@@ -97,6 +97,20 @@ test("newapi HTML challenge response is interface_changed, not success", async (
   })
   assert.equal(result.outcome, "interface_changed")
   assert.ok(!result.serverCheckedIn)
+})
+
+test("taotao 403 region restriction is region_blocked, not a captcha challenge", async () => {
+  const record = []
+  const fetchImpl = scriptedFetch([
+    { method: "GET", includes: "/api/user/self", status: 403, body: { error: { message: "Access from Mainland China network is not available.", type: "region_restricted", code: "region_not_supported" } } },
+  ], { record })
+  const result = await probeBalance({
+    account: baseAccount({ id: "tt1", siteId: "taotao" }), site: site("taotao"),
+    credential: { kind: "bearer", value: "TOKEN" }, fetchImpl, now, sleep,
+  })
+  assert.equal(result.outcome, "region_blocked")
+  assert.match(result.message, /区域限制/)
+  assert.equal(record.some((r) => r.method === "POST"), false)
 })
 
 test("removed experimental sites are no longer registered", async () => {

@@ -2,6 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { createBrowserAccountsAdapter, DEFAULT_BROWSER_ENDPOINT } from "../lib/browser-accounts.mjs"
+import { SITES } from "../lib/sites.mjs"
 
 const tokenFor = (n) => `site-access-token-${n}-abcdefghijklmnop`
 const jwt = (exp) => `header.${Buffer.from(JSON.stringify({ exp })).toString("base64url")}.sig`
@@ -358,4 +359,123 @@ test("repeated local browser import updates an existing browser account without 
   const account = store.listAccounts().find((a) => a.id === first.accounts[0].id)
   assert.equal(account.label, first.accounts[0].account.label)
   assert.equal(store.getCredential(account.id).refreshToken, "rt-new-refresh")
+})
+
+test("local metadata does not shadow same-origin CDP cookies (new_api_has_session included)", async () => {
+  const store = memoryStore()
+  const origin = "https://www.openastra.cloud"
+  const adapter = createBrowserAccountsAdapter({
+    store,
+    localRead: async () => [page(origin, { user: JSON.stringify({ id: 777 }) }, { source: { browser: "Chrome", profile: "Default", file: "000001.log" } })],
+    readPages: async () => [{
+      url: `${origin}/profile`, origin, values: {},
+      cookies: [
+        { name: "new_api_refresh", value: "refresh-cookie-value-abcdef", expires: 1_800_000_000, httpOnly: true },
+        { name: "new_api_has_session", value: "1", expires: 1_800_000_000 },
+      ],
+    }],
+  })
+  const { accounts, scanId } = await adapter.preview()
+  assert.equal(accounts.length, 1)
+  assert.equal(accounts[0].siteId, "openastra")
+  assert.equal(accounts[0].preview.credentialKind, "cookie")
+  const result = await adapter.importAccounts({ scanId, ids: [accounts[0].id] })
+  assert.equal(result.imported, 1)
+  const credential = store.getCredential(accounts[0].id)
+  assert.equal(credential.kind, "cookie")
+  assert.ok(credential.value.includes("new_api_refresh=refresh-cookie-value-abcdef"))
+  assert.ok(credential.value.includes("new_api_has_session=1"))
+  assert.equal(JSON.stringify(accounts).includes("refresh-cookie-value-abcdef"), false)
+})
+
+test("WAF challenge cookies do not shorten the imported login credential expiry", async () => {
+  const store = memoryStore()
+  const origin = "https://anyrouter.top"
+  const adapter = makeAdapter([{
+    url: `${origin}/profile`, origin, values: {},
+    cookies: [
+      { name: "new_api_refresh", value: "long-lived-refresh-cookie", expires: 1_800_000_000, httpOnly: true },
+      { name: "acw_sc__v2", value: "waf-challenge-value", expires: 1_700_003_600 },
+    ],
+  }], { store })
+  const { accounts, scanId } = await adapter.preview()
+  assert.equal(accounts.length, 1)
+  await adapter.importAccounts({ scanId, ids: [accounts[0].id] })
+  const credential = store.getCredential(accounts[0].id)
+  assert.ok(credential.value.includes("acw_sc__v2=waf-challenge-value"))
+  assert.equal(credential.expiresAt, 1_800_000_000_000)
+})
+
+test("same-origin profiles never mix local identity with another CDP cookie", async () => {
+  const store = memoryStore()
+  const origin = "https://www.openastra.cloud"
+  const adapter = makeAdapter([], {
+    store,
+    localRead: async () => [page(origin, { user: JSON.stringify({ id: 111 }) })],
+    readPages: async () => [page(origin, { user: JSON.stringify({ id: 222 }) }, {
+      cookies: [{ name: "new_api_refresh", value: "profile-two-refresh-cookie", expires: 1_800_000_000 }],
+    })],
+  })
+  const preview = await adapter.preview()
+  assert.equal(preview.accounts.length, 1)
+  assert.equal(preview.accounts[0].preview.uid, "2***")
+  await adapter.importAccounts({ scanId: preview.scanId, ids: [preview.accounts[0].id] })
+  assert.equal(store.getCredential(preview.accounts[0].id).value, "new_api_refresh=profile-two-refresh-cookie")
+})
+
+test("session-hint, WAF and foreign-site cookies alone never form an importable credential", async () => {
+  const newapiOrigin = "https://www.openastra.cloud"
+  const adapter = makeAdapter([
+    { url: `${newapiOrigin}/`, origin: newapiOrigin, values: {}, cookies: [
+      { name: "new_api_has_session", value: "1", expires: 1_800_000_000 },
+      { name: "acw_sc__v2", value: "waf-only", expires: 1_800_000_000 },
+      { name: "ca_console_rt", value: "foreign-site-cookie", expires: 1_800_000_000 },
+    ] },
+  ])
+  const preview = await adapter.preview()
+  assert.equal(preview.accounts.length, 0)
+  assert.equal(preview.imported, 0)
+})
+
+test("WAF rotation does not change the cookie candidate identity or duplicate the account", async () => {
+  const store = memoryStore()
+  const origin = "https://anyrouter.top"
+  let time = 1_700_000_000_000
+  let waf = "waf-round-one"
+  const adapter = makeAdapter([], {
+    store,
+    now: () => time,
+    readPages: async () => [{ url: `${origin}/profile`, origin, values: {}, cookies: [
+      { name: "new_api_refresh", value: "stable-refresh-cookie-value", expires: 1_800_000_000, httpOnly: true },
+      { name: "acw_sc__v2", value: waf, expires: Math.floor(time / 1000) + 3600 },
+    ] }],
+  })
+  const first = await adapter.preview()
+  assert.equal(first.accounts.length, 1)
+  const firstImport = await adapter.importAccounts({ scanId: first.scanId, ids: [first.accounts[0].id] })
+  assert.equal(firstImport.imported, 1)
+  time += 3 * 60 * 1000
+  waf = "waf-round-two"
+  const second = await adapter.preview()
+  assert.equal(second.accounts.length, 1)
+  assert.equal(second.accounts[0].id, first.accounts[0].id)
+  const secondImport = await adapter.importAccounts({ scanId: second.scanId, ids: [second.accounts[0].id] })
+  assert.equal(secondImport.imported, 0)
+  assert.equal(secondImport.updated, 1)
+  assert.equal(store.listAccounts().length, 1)
+  assert.ok(store.getCredential(first.accounts[0].id).value.includes("acw_sc__v2=waf-round-two"))
+})
+
+test("empty local shells for every origin still trigger CDP for HttpOnly cookie sessions", async () => {
+  const origin = "https://www.openastra.cloud"
+  const adapter = makeAdapter([], {
+    localRead: async () => SITES.map((site) => page(site.origin, {})),
+    readPages: async () => [{ url: `${origin}/profile`, origin, values: {}, cookies: [
+      { name: "new_api_refresh", value: "cdp-only-refresh-cookie-value", expires: 1_800_000_000, httpOnly: true },
+    ] }],
+  })
+  const preview = await adapter.preview()
+  assert.equal(preview.accounts.length, 1)
+  assert.equal(preview.accounts[0].siteId, "openastra")
+  assert.equal(preview.accounts[0].preview.credentialKind, "cookie")
 })
