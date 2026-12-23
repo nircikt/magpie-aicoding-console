@@ -209,6 +209,23 @@ class Fixture:
             return 200, {"ok": True, "service": "fixture"}
         if path == "/api/state" and method == "GET":
             return 200, self.state_payload()
+        if path == "/api/issues" and method == "GET":
+            return 200, {"issues": [], "counts": {"high": 0, "medium": 0, "low": 0, "total": 0}, "generatedAt": self.now}
+        if path == "/api/report" and method == "GET":
+            month = (query.get("month") or ["2026-12"])[0]
+            return 200, {
+                "month": month, "generatedAt": self.now, "currency": "USD",
+                "totals": {"confirmedQuota": 250000, "confirmedUsd": 0.5, "reportedQuota": 0, "reportedUsd": 0,
+                           "successCount": 1, "alreadyCount": 0, "failureCount": 0, "successRate": 100,
+                           "activeDays": 1, "sitesActive": 1, "accountsActive": 1},
+                "byDay": [{"day": "2026-12-20", "confirmedQuota": 250000, "confirmedUsd": 0.5, "reportedQuota": 0,
+                           "reportedUsd": 0, "successCount": 1, "alreadyCount": 0, "failureCount": 0}],
+                "bySite": [{"siteId": "alpha", "name": "Alpha 站", "confirmedQuota": 250000, "confirmedUsd": 0.5,
+                            "reportedQuota": 0, "reportedUsd": 0, "successCount": 1, "alreadyCount": 0, "failureCount": 0}],
+                "byAccount": [],
+            }
+        if path == "/api/accounts/relogin" and method == "POST":
+            return 200, {"ok": True, "message": "已打开站点并读取登录态（mock）。", "accountId": body.get("accountId")}
         if path == "/api/sites" and method == "GET":
             return 200, {"sites": self.state_payload()["sites"]}
         if path == "/api/checkin" and method == "POST":
@@ -243,7 +260,7 @@ class Fixture:
             a = self.account(aid)
             if not a:
                 return 404, {"error": "unknown account"}
-            for field in ("label", "group", "tags", "note", "enabled"):
+            for field in ("label", "group", "tags", "note", "enabled", "schedule", "retryDelaysMin"):
                 if field in body:
                     a[field] = body[field]
             a["updatedAt"] = iso(int(time.time() * 1000))
@@ -502,23 +519,33 @@ def goto_panel(name: str) -> None:
     expect(fl.locator(f"#panel-{name}")).to_be_visible(timeout=DEFAULT_TIMEOUT_MS)
 
 
+def ensure_open(sel: str) -> None:
+    """折叠区（<details>）里的内容默认隐藏；按用户方式先展开再操作。"""
+    fl.locator(sel).first.evaluate("el => { const d = el.closest('details'); if (d && !d.open) d.open = true }")
+
+
 def click(sel: str) -> None:
+    ensure_open(sel)
     fl.locator(sel).first.click(timeout=CLICK_TIMEOUT_MS)
 
 
 def fill(sel: str, value: str) -> None:
+    ensure_open(sel)
     fl.locator(sel).first.fill(value, timeout=DEFAULT_TIMEOUT_MS)
 
 
 def select(sel: str, value: str) -> None:
+    ensure_open(sel)
     fl.locator(sel).first.select_option(value, timeout=DEFAULT_TIMEOUT_MS)
 
 
 def check(sel: str) -> None:
+    ensure_open(sel)
     fl.locator(sel).first.check(timeout=DEFAULT_TIMEOUT_MS)
 
 
 def uncheck(sel: str) -> None:
+    ensure_open(sel)
     fl.locator(sel).first.uncheck(timeout=DEFAULT_TIMEOUT_MS)
 
 
@@ -766,6 +793,7 @@ def t_edit_cancel():
     fill("#edit-label", "不应保存")
     mark = len(fixture.requests)
     click("#edit-cancel")
+    action_dialog(confirm=True)
     expect(fl.locator("#edit-panel")).to_be_hidden()
     assert_no_request("PATCH", "/api/accounts/acc-1", mark)
     expect(fl.locator("#accounts")).to_contain_text("甲账号")
@@ -859,12 +887,8 @@ def t_browser_preview_import():
     mark = len(fixture.requests); clear_toast()
     click("#browser-preview")
     wait_request("GET", "/api/browser-accounts", since=mark)
-    expect(fl.locator("#browser-import")).to_be_visible(timeout=DEFAULT_TIMEOUT_MS)
-    check('[data-browser-id="br-1"]')
-    mark = len(fixture.requests)
-    click("#browser-import")
-    wait_request("POST", "/api/browser-accounts/import", body_pred=lambda b: b.get("scanId") == "scan-e2e" and b.get("ids") == ["br-1"], since=mark)
-    wait_toast("浏览器导入完成")
+    wait_request("POST", "/api/browser-accounts/import", body_pred=lambda b: b.get("scanId") == "scan-e2e" and "br-1" in (b.get("ids") or []), since=mark)
+    wait_toast("已读取并导入")
     expect(fl.locator("#accounts")).to_contain_text("浏览器 Alpha", timeout=DEFAULT_TIMEOUT_MS)
 
 
@@ -1228,6 +1252,39 @@ def t_runBulk_inert_preserves_selection():
     wait_toast("已处理 1 个账号")
 
 
+def t_report_panel_export():
+    fresh(); goto_panel("report")
+    expect(fl.locator("#report-summary")).to_contain_text("确认奖励")
+    expect(fl.locator("#report-by-day")).to_contain_text("2026-12-20")
+    expect(fl.locator("#report-by-site")).to_contain_text("Alpha 站")
+    expect_one_download(lambda: click("#report-export"), "aicoding-report-")
+
+
+def t_settings_multi_times():
+    fresh(); goto_panel("settings")
+    fill("#auto-extra-times", "12:10, 20:10")
+    fill("#auto-days", "1,2,3,4,5")
+    uncheck("#auto-catchup")
+    mark = len(fixture.requests); clear_toast()
+    click("#save-settings")
+    wait_request("PATCH", "/api/settings", body_pred=lambda b: b.get("times") == ["09:00", "12:10", "20:10"]
+                 and b.get("days") == [1, 2, 3, 4, 5] and b.get("catchUp", {}).get("enabled") is False, since=mark)
+    wait_toast("设置已保存")
+
+
+def t_edit_schedule_fields():
+    fresh(); goto_panel("accounts")
+    click('[data-account-edit="acc-1"]')
+    select("#edit-schedule-mode", "custom")
+    fill("#edit-schedule-times", "12:10")
+    fill("#edit-retry-delays", "5, 15")
+    mark = len(fixture.requests); clear_toast()
+    click("#save-edit")
+    wait_request("PATCH", "/api/accounts/acc-1", body_pred=lambda b: b.get("schedule", {}).get("mode") == "custom"
+                 and "12:10" in (b.get("schedule", {}).get("times") or []) and b.get("retryDelaysMin") == [5, 15], since=mark)
+    wait_toast("账号资料已更新")
+
+
 CHECKS = [
     ("sandbox_native_dialogs_blocked", t_sandbox_native_dialogs_blocked, {"baseline"}),
     ("sandbox_form_submit_blocked", t_sandbox_form_submit_blocked, {"baseline"}),
@@ -1262,6 +1319,9 @@ CHECKS = [
     ("quick_chips", t_quick_chips, set()),
     ("facets", t_facets, set()),
     ("settings_save", t_settings_save, set()),
+    ("settings_multi_times", t_settings_multi_times, set()),
+    ("report_panel_export", t_report_panel_export, set()),
+    ("edit_schedule_fields", t_edit_schedule_fields, set()),
     ("scheduler_run", t_scheduler_run, set()),
     ("command_palette", t_command_palette, set()),
     ("theme_density", t_theme_density, set()),

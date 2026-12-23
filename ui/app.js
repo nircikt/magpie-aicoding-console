@@ -13,14 +13,15 @@ const SITE_CAP_DETAIL = {
 const TZ = "Asia/Shanghai"
 const HOUR_MS = 3600000
 const DAY_MS = 86400000
-const PANELS = ["overview", "accounts", "sites", "ledger", "history", "settings"]
-const PANEL_TITLES = { overview: "工作空间概览", accounts: "账号管理", sites: "站点", ledger: "额度账本", history: "任务历史", settings: "自动化设置" }
+const PANELS = ["overview", "accounts", "sites", "ledger", "history", "report", "settings"]
+const PANEL_TITLES = { overview: "工作空间概览", accounts: "账号管理", sites: "站点", ledger: "额度账本", history: "任务历史", report: "月报", settings: "自动化设置" }
 const PANEL_SUBTITLES = {
   overview: "掌握每个账号的今日进度与额度变化。",
   accounts: "筛选、批量操作并维护账号资料。",
   sites: "查看站点自动能力、7 日心跳与今日进度。",
   ledger: "核对签到前后余额和证据。",
   history: "追踪每次签到与余额检查。",
+  report: "按流水确认的奖励核对每日、站点与账号收益。",
   settings: "设置每日执行时间、重试与额度复核。",
 }
 const QUICK_FILTERS = [
@@ -33,6 +34,9 @@ const QUICK_FILTERS = [
 ]
 
 let current = null
+let issuesData = null
+let reportData = null
+let reportMonth = ""
 let busy = false
 let reloadingForFreshKey = false
 let savingAccount = false
@@ -381,7 +385,7 @@ function renderStats(state) {
     ["今日已完成", completed, "按各站点重置周期计算"],
     ["今日待办", pending.length, `${enabled.length} 个已启用账号`],
     ["凭据将到期", expiring, "7 天内到期或已过期"],
-    ["最近异常", exceptions.length, `当前保留 ${exceptions.length} 条异常`],
+    ["最近异常", issuesData?.counts?.total ?? exceptions.length, issuesData ? `${issuesData.counts?.high ?? 0} 项高优先级 · 异常中心` : `当前保留 ${exceptions.length} 条异常`],
   ].map(([name, value, note]) => `<div class="stat"><span>${esc(name)}</span><b>${esc(value)}</b><small>${esc(note)}</small></div>`).join(""))
   const latest = [...viewOf(state).balances.values()].filter((r) => state.accounts.some((a) => a.siteId === r.siteId && a.id === (r.account?.id || r.accountId)))
   const known = latest.filter((r) => Number.isFinite(r.afterQuota))
@@ -396,6 +400,7 @@ function renderStats(state) {
     const h = g.rows[0]
     return `<div class="summary-row"><div>${statusBadge(h.outcome)}${repeatBadge(g.rows.length)}<small>${esc(siteName(h.siteId))} · ${esc(fmtTime(h.timestamp))}</small><p>${esc(h.message || h.reason || "查看任务历史了解详情")}</p></div></div>`
   }).join("") : empty("暂无异常记录", "执行后的异常和需手动处理状态会显示在这里。"))
+  renderIssues(state)
   const days = Array.from({ length: 7 }, (_, i) => {
     const ts = Date.now() - (6 - i) * DAY_MS
     const day = dayOf(ts)
@@ -405,6 +410,18 @@ function renderStats(state) {
   const max = Math.max(1, ...days.map((d) => d.ok + d.other))
   // 原生 meter 以真实计数绘制条形图，避免 CSP 下的内联 style。
   put("#trend", (state.history || []).length ? days.map((d) => `<div class="trend-day"><span>${esc(d.day.slice(5))}</span><div class="trend-bars"><meter min="0" max="${max}" value="${d.ok}" title="成功或已完成 ${d.ok} 次">${d.ok}</meter><meter class="other" min="0" max="${max}" value="${d.other}" title="其他结果 ${d.other} 次">${d.other}</meter></div><b>${d.ok + d.other}</b></div>`).join("") + '<p class="hint">按执行次数统计，并非独立账号数。深色为成功，浅灰为其他结果。</p>' : empty("还没有签到趋势", "实际执行后，会在这里显示近 7 天记录。"))
+}
+
+function renderIssues() {
+  const list = issuesData?.issues || []
+  if (!list.length) return
+  const high = issuesData.counts?.high ?? 0
+  put("#anomalies", `<div class="summary-row"><div><b>异常中心</b><small>${high} 项高优先级 · ${issuesData.counts?.total ?? list.length} 项待处理</small></div></div>` + list.slice(0, 6).map((issue) => {
+    const action = issue.action === "relogin"
+      ? `<button type="button" data-issue-action="relogin" data-issue-account="${esc(issue.accountId)}">重新登录</button>`
+      : `<button type="button" data-issue-action="open" data-issue-site="${esc(issue.siteId)}">打开站点</button>`
+    return `<div class="summary-row"><div><span class="pill ${issue.severity === "high" ? "bad" : "warn"}">${esc(issue.severity === "high" ? "高" : "中")}</span><b>${esc(issue.title)}</b><small>${esc(issue.label)} · ${esc(siteName(issue.siteId))}</small><p>${esc(issue.message)}</p></div>${issue.accountId || issue.siteId ? action : ""}</div>`
+  }).join(""))
 }
 
 function renderExpiry(state) {
@@ -674,6 +691,10 @@ function renderSettings(state) {
   const settings = state.settings
   if ($("#auto-enabled")) $("#auto-enabled").checked = Boolean(settings.enabled)
   if ($("#auto-time")) $("#auto-time").value = settings.time
+  if ($("#auto-extra-times")) $("#auto-extra-times").value = (settings.times || []).slice(1).join(", ")
+  if ($("#auto-days")) $("#auto-days").value = (settings.days || []).length === 7 ? "" : (settings.days || []).join(", ")
+  if ($("#auto-catchup")) $("#auto-catchup").checked = settings.catchUp?.enabled !== false
+  if ($("#auto-catchup-window")) $("#auto-catchup-window").value = settings.catchUp?.maxDelayMinutes ?? 1440
   if ($("#auto-retry")) $("#auto-retry").value = (settings.autoRetry?.delaysMin || []).join(", ")
   if ($("#balance-review")) $("#balance-review").value = (settings.balanceReview?.delaysMin || []).join(", ")
   if ($("#locale")) $("#locale").value = settings.locale || "zh-CN"
@@ -683,7 +704,7 @@ function renderSettings(state) {
   }).join(""))
   const next = state.sites.map((s) => s.nextAt).filter((v) => Number.isFinite(v)).sort((a, b) => a - b)[0]
   put("#schedule-note", esc(settings.enabled
-    ? `每日 ${settings.time}（北京时间）自动签到；下次：${next ? fmtTime(next) : "—"}。Chatflows 等非零点重置站点在重置后执行。`
+    ? `北京时间 ${(settings.times || [settings.time]).join(" / ")} 执行（星期 ${(settings.days || []).join(",")}）；${settings.catchUp?.enabled !== false ? `当日补签窗口 ${settings.catchUp?.maxDelayMinutes ?? 1440} 分钟；` : "关闭补签；"}下次：${next ? fmtTime(next) : "—"}。Chatflows 等非零点重置站点在重置后执行。`
     : "自动签到已关闭，仍可手动签到。"))
 }
 
@@ -696,6 +717,49 @@ function renderSchedulerDetail(state) {
   }).join("")
   const sourceNote = schedulerError ? `实时状态读取失败：${esc(schedulerError)}；可点「立即运行调度」重试` : schedulerInfo ? "已从 /api/scheduler 读取实时状态" : "点击「立即运行调度」可拉取实时状态"
   put("#scheduler-detail", `<div class="summary-row"><div><b>${info.running || state.running ? "调度执行中" : "调度空闲"}</b><small>${sourceNote}</small></div></div>${rows}`)
+}
+
+function renderReport() {
+  const report = reportData
+  if (!report) { put("#report-summary", skeleton()); put("#report-by-day", skeleton()); put("#report-by-site", skeleton()); return }
+  if ($("#report-month") && $("#report-month").value !== report.month) $("#report-month").value = report.month
+  const t = report.totals || {}
+  put("#report-summary", [
+    ["确认奖励", report.currency === "USD" ? `$${Number(t.confirmedUsd || 0).toFixed(2)}` : "—", `流水确认 ${t.confirmedQuota ?? 0} 原始额度`],
+    ["站点回报", report.currency === "USD" ? `$${Number(t.reportedUsd || 0).toFixed(2)}` : "—", "无流水证据，未计入确认收益"],
+    ["成功 / 已签", `${t.successCount ?? 0} / ${t.alreadyCount ?? 0}`, `失败 ${t.failureCount ?? 0} · 成功率 ${t.successRate === null || t.successRate === undefined ? "—" : t.successRate + "%"}`],
+    ["活跃覆盖", `${t.activeDays ?? 0} 天`, `${t.sitesActive ?? 0} 个站点 · ${t.accountsActive ?? 0} 个账号`],
+  ].map(([name, value, note]) => `<div class="stat"><span>${esc(name)}</span><b>${esc(value)}</b><small>${esc(note)}</small></div>`).join(""))
+  const dayRows = (report.byDay || []).filter((r) => r.successCount || r.alreadyCount || r.failureCount || r.confirmedQuota || r.reportedQuota)
+  put("#report-by-day", dayRows.length ? `<table><thead><tr><th>日期</th><th>确认奖励(USD)</th><th>站点回报(USD)</th><th>成功</th><th>已签</th><th>失败</th></tr></thead><tbody>${dayRows.map((r) => `<tr><td>${esc(r.day)}</td><td>${esc(r.confirmedUsd)}</td><td>${esc(r.reportedUsd)}</td><td>${esc(r.successCount)}</td><td>${esc(r.alreadyCount)}</td><td>${esc(r.failureCount)}</td></tr>`).join("")}</tbody></table>` : empty("本月暂无签到流水", "执行签到后，按流水确认的奖励会显示在月报中。"))
+  const siteRows = report.bySite || []
+  put("#report-by-site", siteRows.length ? `<table><thead><tr><th>站点</th><th>确认奖励(USD)</th><th>站点回报(USD)</th><th>成功</th><th>失败</th></tr></thead><tbody>${siteRows.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.confirmedUsd)}</td><td>${esc(r.reportedUsd)}</td><td>${esc(r.successCount)}</td><td>${esc(r.failureCount)}</td></tr>`).join("")}</tbody></table>` : empty("本月暂无站点数据"))
+}
+
+function exportReportCsv() {
+  const report = reportData
+  if (!report) { toast("月报尚未加载", "warn"); return }
+  const header = ["日期", "确认奖励(USD)", "站点回报(USD)", "成功", "已签", "失败"]
+  const body = (report.byDay || []).map((r) => [r.day, r.confirmedUsd, r.reportedUsd, r.successCount, r.alreadyCount, r.failureCount])
+  download(`aicoding-report-${report.month}.csv`, [header, ...body].map((row) => row.map(csvCell).join(",")).join("\r\n"), "text/csv;charset=utf-8")
+  toast(`已导出 ${report.month} 月报 CSV`, "ok")
+}
+
+async function runIssueAction(button) {
+  if (busy) return
+  const action = button.dataset.issueAction
+  setBusy(true)
+  try {
+    if (action === "relogin") {
+      const result = await api("/api/accounts/relogin", { method: "POST", body: JSON.stringify({ accountId: button.dataset.issueAccount }) })
+      toast(result.message || "已打开站点，请完成登录后点「读取登录态」", "ok")
+    } else {
+      const result = await api("/api/open", { method: "POST", body: JSON.stringify({ siteId: button.dataset.issueSite }) })
+      toast(result.message || "已打开站点", "ok")
+    }
+    await render()
+  } catch (error) { toast(error.message, "bad") }
+  finally { setBusy(false) }
 }
 
 function renderLedger(state) {
@@ -806,6 +870,7 @@ function renderPanel(name, state) {
   else if (name === "sites") { renderSites(state); renderDetail(state) }
   else if (name === "ledger") renderLedger(state)
   else if (name === "history") renderHistory(state)
+  else if (name === "report") renderReport()
   else if (name === "settings") { renderSettings(state); renderSchedulerDetail(state) }
 }
 
@@ -830,7 +895,17 @@ async function render() {
     for (const id of ["#stats", "#trend", "#balance-summary", "#todos", "#anomalies", "#sites", "#detail", "#accounts", "#ledger", "#history"]) put(id, skeleton())
   }
   let state
-  try { state = await api("/api/state") }
+  try {
+    const [stateRes, issuesRes, reportRes] = await Promise.allSettled([
+      api("/api/state"),
+      api("/api/issues"),
+      api(`/api/report${reportMonth ? "?month=" + encodeURIComponent(reportMonth) : ""}`),
+    ])
+    if (stateRes.status === "rejected") throw stateRes.reason
+    state = stateRes.value
+    issuesData = issuesRes.status === "fulfilled" ? issuesRes.value : null
+    reportData = reportRes.status === "fulfilled" ? reportRes.value : null
+  }
   catch (error) {
     if (seq !== renderSeq) return
     renderConnection(false)
@@ -860,7 +935,7 @@ function setBusy(value) {
   for (const id of ["#refresh", "#checkin", "#balance", "#save-account"]) { const el = $(id); if (el) el.disabled = value }
   document.body.classList.toggle("busy", value)
   // 键盘激活同样被挡住：逐个 disabled，而不是只靠 CSS 指针拦截。
-  for (const el of $$("[data-bulk], [data-del], [data-account-checkin], [data-account-balance], [data-account-toggle], [data-account-edit], [data-drawer-account], [data-sort], [data-act], [data-drawer-act], [data-quick], [data-quick-checkin], [data-facet], [data-cmd], #host-preview, #host-import, #browser-preview, #browser-import, #browser-launch, #browser-takeover, #edit-form button, #edit-form input, #settings-form input, #settings-form select, #settings-form button, #scheduler-run, #history-more, #export-history, #export-ledger, #export-accounts, #overview-export")) el.disabled = value
+  for (const el of $$("[data-bulk], [data-del], [data-account-checkin], [data-account-balance], [data-account-toggle], [data-account-edit], [data-drawer-account], [data-sort], [data-act], [data-drawer-act], [data-quick], [data-quick-checkin], [data-facet], [data-cmd], [data-issue-action], #host-preview, #host-import, #browser-preview, #browser-import, #browser-launch, #browser-takeover, #edit-form button, #edit-form input, #edit-form select, #settings-form input, #settings-form select, #settings-form button, #scheduler-run, #history-more, #export-history, #export-ledger, #export-accounts, #overview-export, #report-export, #report-month")) el.disabled = value
   if (historyDone) { const more = $("#history-more"); if (more) more.disabled = true }
   if (!value) updateSelection()
 }
@@ -962,6 +1037,10 @@ async function openEditor(id) {
   if ($("#edit-tags")) $("#edit-tags").value = (a.tags || []).join(", ")
   if ($("#edit-note")) $("#edit-note").value = a.note || ""
   if ($("#edit-enabled")) $("#edit-enabled").checked = a.enabled !== false
+  if ($("#edit-schedule-mode")) $("#edit-schedule-mode").value = a.schedule?.mode || "inherit"
+  if ($("#edit-schedule-times")) $("#edit-schedule-times").value = (a.schedule?.times || []).join(", ")
+  if ($("#edit-schedule-days")) $("#edit-schedule-days").value = a.schedule?.mode === "custom" && a.schedule.days?.length !== 7 ? (a.schedule.days || []).join(", ") : ""
+  if ($("#edit-retry-delays")) $("#edit-retry-delays").value = (a.retryDelaysMin || []).join(", ")
   if ($("#edit-status")) $("#edit-status").textContent = `正在编辑：${a.label}（${siteName(a.siteId)}）`
   if ($("#edit-panel")) { $("#edit-panel").hidden = false; try { $("#edit-panel").scrollIntoView?.({ behavior: "smooth", block: "nearest" }) } catch {} }
   editDirty = false
@@ -996,6 +1075,18 @@ async function mutateAccount(id, patch, { keepEditor = false } = {}) {
 
 function parseDelays(text) {
   return String(text || "").split(/[,，\s]+/).map((v) => Number(v)).filter((v) => Number.isInteger(v) && v > 0 && v <= 1440).slice(0, 6)
+}
+
+function parseTimes(text) {
+  return [...new Set(String(text || "").split(/[,，\s]+/).map((s) => s.trim())
+    .filter((s) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s)))].sort().slice(0, 6)
+}
+
+function parseDays(text) {
+  const raw = String(text || "").trim()
+  if (!raw) return [0, 1, 2, 3, 4, 5, 6]
+  return [...new Set(raw.split(/[,，\s]+/).map((v) => Number(v))
+    .filter((v) => Number.isInteger(v) && v >= 0 && v <= 6))].sort()
 }
 
 async function runBulk(action) {
@@ -1157,6 +1248,8 @@ function modalOpen(id, { close, exclude = [], focus = null }) {
   }
   modalStack.push(entry)
   layer.hidden = false
+  // 嵌套弹层：前一个弹层可能把这个层标成 inert，打开时必须先解除，否则对话框里的按钮无法交互。
+  try { layer.inert = false } catch {}
   try { focus?.focus?.() } catch {}
   return entry
 }
@@ -1390,6 +1483,7 @@ function buildCmdItems() {
     ["导出脱敏账号配置", exportAccounts],
     ["导出额度账本 CSV", exportLedgerCsv],
     ["导出任务历史 CSV", exportHistoryCsv],
+    ["导出月报 CSV", exportReportCsv],
     ["切换深色/浅色", () => { const next = valueOf("#theme") === "dark" ? "light" : "dark"; if ($("#theme")) $("#theme").value = next; applyTheme(next); toast(`已切换到${next === "dark" ? "深色" : "浅色"}`, "ok") }],
   ]
   for (const [title, run] of actions) items.push({ id: `act:${title}`, title, kind: "动作", run })
@@ -1717,7 +1811,17 @@ async function submitSettings(event) {
   if (!formEl || formEl.checkValidity?.() === false) { try { formEl?.reportValidity?.() } catch {}; return }
   const siteEnabled = {}
   for (const box of $$("[data-toggle-site]")) siteEnabled[box.dataset.toggleSite] = box.checked
-  const payload = { enabled: $("#auto-enabled")?.checked === true, time: valueOf("#auto-time"), siteEnabled }
+  const primary = valueOf("#auto-time")
+  const times = [...new Set([primary, ...parseTimes(valueOf("#auto-extra-times"))])].sort().slice(0, 6)
+  const catchUpWindow = Number(valueOf("#auto-catchup-window"))
+  const payload = {
+    enabled: $("#auto-enabled")?.checked === true,
+    time: primary,
+    times,
+    days: parseDays(valueOf("#auto-days")),
+    catchUp: { enabled: $("#auto-catchup")?.checked === true, maxDelayMinutes: Number.isInteger(catchUpWindow) && catchUpWindow > 0 && catchUpWindow <= 1440 ? catchUpWindow : 1440 },
+    siteEnabled,
+  }
   const retry = parseDelays(valueOf("#auto-retry"))
   const review = parseDelays(valueOf("#balance-review"))
   if (retry.length) payload.autoRetry = { delaysMin: retry }
@@ -1783,6 +1887,15 @@ $("#todos")?.addEventListener("click", (event) => {
   const button = event.target.closest?.("[data-quick-checkin]")
   if (button) return runCheckin({ accountId: button.dataset.quickCheckin })
 })
+$("#anomalies")?.addEventListener("click", (event) => {
+  const button = event.target.closest?.("[data-issue-action]")
+  if (button) return runIssueAction(button)
+})
+$("#report-month")?.addEventListener("change", () => {
+  reportMonth = valueOf("#report-month")
+  render().catch((error) => toast(error.message, "bad"))
+})
+$("#report-export")?.addEventListener("click", exportReportCsv)
 async function submitEdit(event) {
   event?.preventDefault?.()
   if (!editingId || savingEdit) return
@@ -1791,7 +1904,17 @@ async function submitEdit(event) {
   savingEdit = true
   const tags = valueOf("#edit-tags").split(/[,，]/).map((tag) => tag.trim()).filter(Boolean).slice(0, 10)
   try {
-    const saved = await mutateAccount(editingId, { label: valueOf("#edit-label").trim(), group: valueOf("#edit-group").trim(), tags, note: valueOf("#edit-note").trim(), enabled: $("#edit-enabled")?.checked !== false }, { keepEditor: true })
+    const mode = valueOf("#edit-schedule-mode") || "inherit"
+    const schedule = mode === "custom"
+      ? { mode, times: parseTimes(valueOf("#edit-schedule-times")), days: parseDays(valueOf("#edit-schedule-days")) }
+      : { mode }
+    const retryText = valueOf("#edit-retry-delays").trim()
+    const patch = {
+      label: valueOf("#edit-label").trim(), group: valueOf("#edit-group").trim(), tags,
+      note: valueOf("#edit-note").trim(), enabled: $("#edit-enabled")?.checked !== false,
+      schedule, retryDelaysMin: retryText ? parseDelays(retryText) : null,
+    }
+    const saved = await mutateAccount(editingId, patch, { keepEditor: true })
     if (saved) closeEditor()
   } finally { savingEdit = false }
 }

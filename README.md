@@ -1,6 +1,8 @@
 # AI管理站
 
-magpie **page 插件**（不是 provider）。一个本地管理页面，集中管理 AI Coding 福利站点的账号、签到、额度与执行记录。当前版本 `2.5.8`。
+magpie **page 插件**（不是 provider）。一个本地管理页面，集中管理 AI Coding 福利站点的账号、签到、额度与执行记录。当前版本 `2.6.0`。
+
+[English](README.en.md) · [中文](README.md)
 
 ## 架构
 - `page/index.html` + `page/boot.js`：沙箱带路页，只通过 `window.magpie.service()` 跳到插件自托管服务，不直连网关、不含内联脚本。
@@ -94,6 +96,12 @@ python -X utf8 scripts/test-ui-buttons.py  # 真实 Chromium，受限 iframe 下
 ```
 
 `tests/ui-form.test.mjs` 覆盖表单保存与登录反馈；`tests/ui-structure.test.mjs` 检查 id/CSP/无障碍名称及受限 iframe 的 click 提交；`tests/ui-render.test.mjs` 用冻结时钟验证站点重置周期、北京时间格式化、到期提醒与心跳渲染；`tests/agentrouter-browser-accounts.test.mjs` 覆盖八站导入与 AgentRouter 只读令牌路径。浏览器按钮回归需 Python Playwright 与 Chromium，使用隔离内存 fixture，不读取真实凭据、不触发真实签到。完整验收运行上述单测、检查、冒烟和按钮回归。
+
+## 高级调度、异常中心与月报（2.6.0）
+- **多时间点/星期/补签**：`/api/settings` 支持 `times`（最多 6 个北京时间 `HH:MM`）、`days`（`0=日…6=六`）与 `catchUp: { enabled, maxDelayMinutes }`；只补签**当前周期**内漏检的时间点，不跨日重复领旧奖励。单时间点默认配置与旧版完全兼容。
+- **按账号计划与重试**：账号编辑可设置 `schedule: { mode: "inherit"|"custom"|"off", times, days }` 与 `retryDelaysMin`（分钟数组，覆盖站点级失败重试间隔）；`state.sites[siteId].autoSlots` / `accountRetry` 持久化每个时间点与每个账号的重试进度，崩溃/重启后按补签策略恢复。
+- **异常中心**（`/api/issues`）：从最近签到结果与凭据有效期派生高/中优先级异常（登录态失效、会话过期/7 天内到期、验证码、接口变化、重试耗尽），脱敏输出并给出「重新登录」/「打开站点」动作；`/api/accounts/relogin` 打开已注册站点并尝试读取调试浏览器登录态。恢复成功后对应异常自动消失。
+- **月报**（`/api/report?month=YYYY-MM[&format=csv]`）：按北京时间自然月汇总按日、按站点、按账号数据。只把额度账本中「流水确认增长且上游确认签到成功」的额度计入 `confirmedQuota`；站点回报但无流水证据的奖励单列 `reportedQuota`，不混入确认收益。页面「月报」面板可切换月份并导出 CSV。
 
 ## 数据位置与迁移
 - 状态与凭据固定保存在 `~/.config/magpie/aicoding-console/`（Windows 为 `%USERPROFILE%\.config\magpie\aicoding-console\`），不随宿主进程的 `XDG_CONFIG_HOME` 或 cwd 变化。
