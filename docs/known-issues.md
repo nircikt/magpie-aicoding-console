@@ -37,3 +37,9 @@
    - Cookie 读取覆盖与稳定性：`COOKIE_SITE_IDS` 扩到全部受支持站点，CDP 读取 Local Storage 与 Cookie 复用同一 socket 并及时关闭，修复部分站点因 Cookie 未读或 socket 泄漏导致永远读不到登录态。
    - LevelDB `.log` 记录 CRC 同时兼容 Chromium（`type+data`）与通用 LevelDB（`data+type`）两种掩码顺序，避免刚写入、尚未 compact 的登录态记录被误判为坏块丢弃。
    - 本地「打开」路由优先在 CDP 调试浏览器中打开 Cookie 型站点；读取不到时回退系统默认浏览器，并明确提示 Cookie / 凭据粘贴路径。回归：`node --test tests/*.test.mjs` 492 pass（`server.test.mjs` 单独复跑 13/13 pass），`node scripts/check.mjs` 327 checks passed。
+
+12. **2.5.8 数据目录漂移与测试副作用收口（2026-12-24）**：
+   - **事故复盘**：12/20 的 6 个账号实际写在旧宿主配置根下的 `aicoding-console` 目录（独立于用户主目录的 magpie 配置根）；当前固定目录 `~/.config/magpie/aicoding-console` 于 12/23 09:09 才重建，里面只有 `.console-key` 与空 `state.json`，从未落盘 `credentials` 文件（NTFS MFT 全盘核对无旧记录）。根因是 `defaultConfigDir` 依赖 `XDG_CONFIG_HOME`/cwd，宿主启动方式不同就换目录。已从 12/23 Chrome 快照 Local Storage 与 magpie 宿主登录恢复 6 个账号并实测余额刷新成功。
+   - **修复**：新增 `lib/config-dir.mjs`。默认目录固定锚定 `~/.config/magpie/aicoding-console`，不再读 `XDG_CONFIG_HOME`/cwd；启动时若固定目录无账号/事件/凭据，而旧 XDG 目录（`<xdg>/magpie/aicoding-console` 或旧布局 `<xdg>/aicoding-console`）有数据，自动迁移一次：空目录整体复制（覆盖前备份为 `.before-migrate-*.bak`），两边都有数据时按账号 id 并集合并、目标优先只补缺失。显式 `configDir` 原样使用；固定目录已有数据时不反复合并，避免已删除账号复活。
+   - **测试隔离**：`startService` 新增可注入的 `openImpl` / `openInCdpImpl` / `launchBrowserImpl` / `takeoverImpl` / `persistCookiesImpl`；`node --test`（`NODE_TEST_CONTEXT`）下默认替身拒绝真实浏览器启动/配置接管并跳过 Cookie 续期。此前 `tests/server.test.mjs` 的 `/api/open` 会真实复制本机 Chrome 配置并在临时目录启动 Chrome 占用 9222，既造成临时目录 EPERM 偶发失败，也让「读取浏览器登录态」读到空临时 profile。现 `tests/server.test.mjs` 全部显式注入替身，并新增「测试进程默认拒绝真实浏览器启动」回归；跑完全量测试后 9222 保持空闲。
+   - **回归**：新增 `tests/config-dir.test.mjs`（7 项）与 server 路由隔离回归；全量 `node --test --test-concurrency=4 tests/*.test.mjs` 502 pass / 0 fail，`node scripts/check.mjs` 333 checks passed。

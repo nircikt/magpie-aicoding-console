@@ -26,7 +26,12 @@ async function boot(t, opts = {}) {
   const dir = mkdtempSync(join(tmpdir(), "acb-server-"))
   const service = await startService({
     port: 0, configDir: dir, enableScheduler: false,
-    openImpl: async () => ({ opened: true }), ...opts,
+    openImpl: async () => ({ opened: true }),
+    openInCdpImpl: async () => null,
+    launchBrowserImpl: async () => ({ ok: true, port: 9222, urls: [], stub: true }),
+    takeoverImpl: async () => ({ status: "stub" }),
+    persistCookiesImpl: async () => ({ ok: false, persisted: 0, skipped: "test-stub" }),
+    ...opts,
   })
   t.after(async () => { await service.close(); rmSync(dir, { recursive: true, force: true }) })
   const base = `http://127.0.0.1:${service.port}`
@@ -215,6 +220,61 @@ test("open endpoint only allows registered site origins", async (t) => {
   assert.equal(JSON.parse(ok.body).opened, true)
   const evil = await raw(base, "/api/open", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: JSON.stringify({ siteId: "omniai", url: "https://evil.example/x" }) })
   assert.equal(evil.status, 400)
+})
+
+test("open on cookie site uses injected browser implementations only (never real Chrome)", async (t) => {
+  const calls = { cdp: 0, launch: 0, takeover: 0, external: 0, persist: 0 }
+  const { base, key } = await boot(t, {
+    openImpl: async () => { calls.external++; return { opened: true, method: "stub-external" } },
+    openInCdpImpl: async () => { calls.cdp++; return null },
+    launchBrowserImpl: async ({ configDir, urls }) => {
+      calls.launch++
+      assert.ok(configDir, "launch receives the temp store dir, not the real profile")
+      assert.equal(urls.length, 1)
+      assert.ok(urls[0].startsWith("https://sub.omniai.cc/"), `registered omniai url expected, got ${urls[0]}`)
+      return { ok: true, port: 9222, urls, stub: true }
+    },
+    takeoverImpl: async ({ configDir }) => { calls.takeover++; assert.ok(configDir); return { status: "stub" } },
+    persistCookiesImpl: async () => { calls.persist++; return { ok: false, persisted: 0 } },
+  })
+  const res = await raw(base, "/api/open", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: JSON.stringify({ siteId: "omniai" }) })
+  assert.equal(res.status, 200)
+  assert.equal(JSON.parse(res.body).opened, true)
+  assert.equal(calls.cdp, 2, "probe CDP before and after launching the debug browser")
+  assert.equal(calls.takeover, 1)
+  assert.equal(calls.launch, 1)
+  assert.equal(calls.external, 1, "stub CDP never reports a live endpoint, so the default opener stub is used")
+})
+
+test("browser launch and takeover routes call injected implementations", async (t) => {
+  const calls = { launch: 0, takeover: 0 }
+  const { base, key } = await boot(t, {
+    launchBrowserImpl: async (input) => { calls.launch++; return { ok: true, stub: true, urls: input.urls } },
+    takeoverImpl: async (input) => { calls.takeover++; return { status: "stub", configDir: input.configDir } },
+  })
+  const launched = await raw(base, "/api/browser-accounts/launch", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: "{}" })
+  assert.equal(launched.status, 200)
+  assert.deepEqual(JSON.parse(launched.body).urls, ["about:blank"])
+  const takeover = await raw(base, "/api/browser-accounts/takeover", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: "{}" })
+  assert.equal(takeover.status, 200)
+  assert.equal(calls.launch, 1)
+  assert.equal(calls.takeover, 1)
+})
+
+test("test process default guard refuses real browser launch and cookie persistence", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "acb-server-guard-"))
+  const service = await startService({ port: 0, configDir: dir, enableScheduler: false })
+  t.after(async () => { await service.close(); rmSync(dir, { recursive: true, force: true }) })
+  const base = `http://127.0.0.1:${service.port}`
+  const home = await raw(base, "/")
+  const key = home.body.match(/name="acb-key" content="([^"]+)"/)?.[1]
+  assert.ok(key)
+  const launch = await raw(base, "/api/browser-accounts/launch", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: "{}" })
+  assert.equal(launch.status, 503)
+  assert.match(JSON.parse(launch.body).message, /disabled in test process/)
+  const persist = await raw(base, "/api/browser-accounts/persist", { method: "POST", headers: { ...auth(key), "content-type": "application/json" }, body: "{}" })
+  assert.equal(persist.status, 200)
+  assert.equal(JSON.parse(persist.body).skipped, "test-process")
 })
 
 test("read-site imports available browser state and flags New API cookie-only login", async (t) => {

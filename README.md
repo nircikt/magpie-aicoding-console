@@ -1,6 +1,6 @@
 # AI管理站
 
-magpie **page 插件**（不是 provider）。一个本地管理页面，集中管理 AI Coding 福利站点的账号、签到、额度与执行记录。当前版本 `2.5.7`。
+magpie **page 插件**（不是 provider）。一个本地管理页面，集中管理 AI Coding 福利站点的账号、签到、额度与执行记录。当前版本 `2.5.8`。
 
 ## 架构
 - `page/index.html` + `page/boot.js`：沙箱带路页，只通过 `window.magpie.service()` 跳到插件自托管服务，不直连网关、不含内联脚本。
@@ -94,6 +94,12 @@ python -X utf8 scripts/test-ui-buttons.py  # 真实 Chromium，受限 iframe 下
 ```
 
 `tests/ui-form.test.mjs` 覆盖表单保存与登录反馈；`tests/ui-structure.test.mjs` 检查 id/CSP/无障碍名称及受限 iframe 的 click 提交；`tests/ui-render.test.mjs` 用冻结时钟验证站点重置周期、北京时间格式化、到期提醒与心跳渲染；`tests/agentrouter-browser-accounts.test.mjs` 覆盖八站导入与 AgentRouter 只读令牌路径。浏览器按钮回归需 Python Playwright 与 Chromium，使用隔离内存 fixture，不读取真实凭据、不触发真实签到。完整验收运行上述单测、检查、冒烟和按钮回归。
+
+## 数据位置与迁移
+- 状态与凭据固定保存在 `~/.config/magpie/aicoding-console/`（Windows 为 `%USERPROFILE%\.config\magpie\aicoding-console\`），不随宿主进程的 `XDG_CONFIG_HOME` 或 cwd 变化。
+- 启动时若固定目录还没有任何账号/事件/凭据，而旧 XDG 目录（`<XDG_CONFIG_HOME>/magpie/aicoding-console`，或旧宿主直接把 XDG 当配置根的 `<XDG_CONFIG_HOME>/aicoding-console`）有数据，会自动迁移一次：固定目录为空则整体复制状态、凭据与控制台密钥（覆盖前把已有空文件备份为 `.before-migrate-*.bak`）；两边都有数据时按账号 id 并集合并，已有账号、设置与凭据以固定目录为准，只补缺失项。
+- 显式传入 `configDir`（测试、独立进程）始终原样使用，不触发迁移；固定目录已有数据时不会反复合并，避免已删除账号复活。
+- 测试进程（`node --test` 会注入 `NODE_TEST_CONTEXT`）默认禁用真实浏览器副作用：不复制本机 Chrome 配置、不启动调试浏览器、不访问 9222。`startService` 支持注入 `openImpl` / `openInCdpImpl` / `launchBrowserImpl` / `takeoverImpl` / `persistCookiesImpl` 替身。
 
 ## 空白页排查
 1. 确认服务在跑：`curl http://127.0.0.1:3527/api/ping` 应返回 `version`/`instance`/`storeIdentity`。
