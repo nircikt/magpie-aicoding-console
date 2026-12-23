@@ -67,7 +67,10 @@ function resetSockets(behavior, openDelay = 0) {
 }
 const respond = (sock) => {
   const n = sock.url.split("/").pop()
-  const payload = { data: JSON.stringify({ id: 1, result: { result: { value: { origin: "https://sub.omniai.cc", values: { auth_token: tokenFor(n), auth_user: JSON.stringify({ id: Number(n) || 1 }) } } } } }) }
+  const request = sock.sent[sock.sent.length - 1]
+  const payload = request?.method === "Network.getCookies"
+    ? { data: JSON.stringify({ id: request.id, result: { cookies: [] } }) }
+    : { data: JSON.stringify({ id: request?.id ?? 1, result: { result: { value: { origin: "https://sub.omniai.cc", values: { auth_token: tokenFor(n), auth_user: JSON.stringify({ id: Number(n) || 1 }) } } } } }) }
   queueMicrotask(() => sock.emit("message", payload))
 }
 const pageList = (count, port = 9222) => Array.from({ length: count }, (_, i) => ({

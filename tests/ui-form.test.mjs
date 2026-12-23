@@ -424,7 +424,7 @@ test("打开并读取：HttpOnly Cookie 读不到时引导粘贴并展开导入�
   const href = h.detail().match(/data-act="open-site"[^>]*data-url="([^"]+)"/)?.[1]
   h.clickDetail({ act: "open-site", siteId: "anyrouter", url: href })
   await settle()
-  assert.ok(h.toasts().some((t) => /HttpOnly Cookie/.test(t) && /粘贴导入/.test(t)), "应引导粘贴：" + JSON.stringify(h.toasts()))
+  assert.ok(h.toasts().some((t) => /调试浏览器/.test(t) && /粘贴导入/.test(t)), "应引导用调试浏览器或粘贴导入：" + JSON.stringify(h.toasts()))
   assert.ok(h.importForm(), "needsCookie 应自动展开粘贴导入表单")
   assert.equal(writes(h).filter((c) => c.method === "POST" && c.path === "/api/accounts").length, 0, "引导阶段不提交凭据")
 })

@@ -30,3 +30,10 @@
 9. **六站导入与余额展示收口（2026-12-21，未提交）**：`new_api_has_session` 与 WAF Cookie 只作为辅助项随真鉴权 Cookie 导入；仅有提示/WAF/异站 Cookie 不生成候选。候选身份键与 `expiresAt` 只取真鉴权 Cookie，WAF 轮换不会制造重复账号；本地页面即使覆盖全部 origin，若 Cookie 站点只有空壳仍会读 CDP。本地 profile 与 CDP 标签按原始页面边界分别解析，避免同一 origin 不同账号互相拼接身份/令牌/Cookie。UI 按站点显示余额单位：ChatAnywhere 概览 `balance` 原值以 ` CA` 显示（前端证据 `toFixed(2)+" CA"`，无缩放，1 CA = 1 RMB），OpenAstra 用 `🍥`，淘淘AI 用 `¥`，其它 New API 站点仍按 500,000 = $1；不同单位不合计。淘淘AI 对中国大陆出口的 403 `region_not_supported` 归为 `region_blocked`，New API 与 Bearer 路径均不再误报人机验证；Bearer 区域限制会复位 posted claim 后再释放，允许当天立即重试。淘淘AI 当前 `checkin_enabled=false`，保持 `balance-only`，不发起签到 POST。全量 `node --test` 489 pass / 0 fail，`node scripts/check.mjs` 321 checks passed。
 10. **ChatAnywhere HttpOnly Cookie 链路尚未闭环（已知限制）**：`ca_console_rt` 可经调试浏览器 CDP 按 `/api/console/auth/refresh` 路径读出，但站点 `authKinds` 仍为 `browserOnly`/`bearer`，存储层会拒绝 `cookie` 类型，`bearer.readBalance` 也只接受 Bearer。因此目前 ChatAnywhere 自动导入/余额刷新请用 Bearer API 密钥；Cookie 换 accessToken 的响应格式与轮换规则尚未取得真实凭据验证，不能宣称已支持。普通 Chrome 无法后台读取该 HttpOnly Cookie。
 
+
+11. **2.5.7 浏览器登录态与标签页收口（2026-12-24）**：
+   - Chrome 登录态保持：新增 `lib/cookie-persist.mjs`，服务启动后每 60 秒及预览/导入/启动调试浏览器时，把调试浏览器中 GitHub / Linux.do 与支持站点的会话 Cookie 用 CDP 续期 30 天，解决会话 Cookie 重启即掉的问题。
+   - 调试浏览器标签不再泛滥：点站点「打开并读取登录态」只由 `/api/open` 打开当前站点一个网页，前端不再额外调用启动全部站点；`openInCdpBrowser` 优先复用同站点已有标签并激活，重复点击不新建重复页。「启动调试浏览器」接口默认只开一个 `about:blank` 标签。
+   - Cookie 读取覆盖与稳定性：`COOKIE_SITE_IDS` 扩到全部受支持站点，CDP 读取 Local Storage 与 Cookie 复用同一 socket 并及时关闭，修复部分站点因 Cookie 未读或 socket 泄漏导致永远读不到登录态。
+   - LevelDB `.log` 记录 CRC 同时兼容 Chromium（`type+data`）与通用 LevelDB（`data+type`）两种掩码顺序，避免刚写入、尚未 compact 的登录态记录被误判为坏块丢弃。
+   - 本地「打开」路由优先在 CDP 调试浏览器中打开 Cookie 型站点；读取不到时回退系统默认浏览器，并明确提示 Cookie / 凭据粘贴路径。回归：`node --test tests/*.test.mjs` 492 pass（`server.test.mjs` 单独复跑 13/13 pass），`node scripts/check.mjs` 327 checks passed。

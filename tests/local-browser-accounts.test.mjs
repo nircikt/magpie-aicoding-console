@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { readVarint, decodeLocalStorageValue, extractOriginKeys, scanLocalBrowserSessions, snappyUncompress, parseLogEntries, parseSSTableEntries } from "../lib/local-browser-accounts.mjs"
+import { readVarint, decodeLocalStorageValue, extractOriginKeys, scanLocalBrowserSessions, snappyUncompress, parseLogEntries, parseSSTableEntries, crc32c } from "../lib/local-browser-accounts.mjs"
 
 const origin = "https://xingchiapi.com"
 const logRecord = (origin, key, value) => {
@@ -172,6 +172,21 @@ test("fragmented WriteBatch is reassembled across FIRST/MIDDLE/LAST frames", () 
   assert.equal(entries.length, 2)
   assert.equal(entries[0].value.toString(), `\x01${large}`)
   assert.deepEqual(entries.map((entry) => entry.seq), [91, 92])
+})
+
+test("Chrome-style type-first masked CRC-32C is accepted, not dropped as corrupt", () => {
+  const buffer = wal(911, [["auth_token", "synthetic-access"]])
+  const length = buffer.readUInt16LE(4)
+  const type = buffer[6]
+  const data = buffer.subarray(7, 7 + length)
+  const c = crc32c(Buffer.concat([Buffer.from([type]), data]))
+  buffer.writeUInt32LE((((c >>> 15) | (c << 17)) + 0xa282ead8) >>> 0, 0)
+  const stats = {}
+  const entries = parseLogEntries(buffer, { stats })
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0].value.toString(), "\x01synthetic-access")
+  assert.ok(stats.crcChecked >= 1)
+  assert.equal(stats.crcBad, undefined)
 })
 
 test("real Snappy SSTable decodes prefix keys and the full internal sequence tag", () => {

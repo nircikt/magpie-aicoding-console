@@ -14,7 +14,7 @@ const clock = () => 1_800_000_000_000
 const site = { id: "agentrouter", name: "AgentRouter", origin, protocol: "newapi-relogin", capability: "supported-server", resetHour: 0 }
 const account = { id: "agentrouter-fixture", siteId: site.id, enabled: true, label: "Fixture", metadata: { userId: "731" } }
 const credential = { kind: "bearer", value: token }
-const page = (values, url = origin, pageOrigin = origin) => ({ url, origin: pageOrigin, values })
+const page = (values, url = origin, pageOrigin = origin, extra = {}) => ({ url, origin: pageOrigin, values, ...extra })
 const user = (extra = {}) => JSON.stringify({ id: 731, email: "synthetic-private@example.invalid", access_token: token, ...extra })
 const noSideEffects = () => { throw new Error("unexpected side effect") }
 
@@ -96,6 +96,23 @@ test("AgentRouter expired JWT access token is not offered for import", async () 
   assert.deepEqual((await adapterFor([page({ user: user({ access_token: expired }) })]).preview()).accounts, [])
 })
 
+test("AgentRouter imports its HttpOnly New API cookie when user carries no access token", async () => {
+  const store = memoryStore()
+  const adapter = adapterFor([page({
+    user: user({ access_token: null, checked_in: true }),
+  }, origin, origin, {
+    cookies: [{ name: "new_api_refresh", value: "fixture-cookie-refresh-abcdefghijklmnop", expires: clock() / 1000 + 86400, domain: ".agentrouter.org", path: "/api/user/auth" }],
+  })], { store })
+  const preview = await adapter.preview()
+  assert.equal(preview.accounts.length, 1)
+  assert.equal(preview.accounts[0].preview.credentialKind, "cookie")
+  const result = await adapter.importAccounts({ scanId: preview.scanId, ids: [preview.accounts[0].id] })
+  assert.equal(result.imported, 1)
+  const saved = store.listAccounts()[0]
+  assert.equal(saved.metadata.userId, "731")
+  assert.equal(store.getCredential(saved.id).kind, "cookie")
+})
+
 test("logged-in AgentRouter user metadata without access token stays missing with an explicit explanation", async () => {
   const preview = await adapterFor([page({ user: user({ access_token: null, checked_in: true }) })]).preview()
   assert.deepEqual(preview.accounts, [])
@@ -127,14 +144,17 @@ test("AgentRouter CDP reads only fixed keys and returns whitelisted nested user 
     send(raw) {
       const request = JSON.parse(raw)
       cdpCalls.push(request.method)
-      assert.equal(request.method, "Runtime.evaluate")
-      extracted = runInNewContext(request.params.expression, {
-        location: { origin },
-        localStorage: { getItem(key) { keyReads.push(key); return key === "user" ? sensitiveUser : null } },
-        get document() { throw new Error("document/cookie access forbidden") },
-        fetch: noSideEffects, XMLHttpRequest: noSideEffects,
-      })
-      queueMicrotask(() => this.handlers.message?.({ data: JSON.stringify({ id: 1, result: { result: { value: extracted } } }) }))
+      if (request.method === "Runtime.evaluate") {
+        extracted = runInNewContext(request.params.expression, {
+          location: { origin },
+          localStorage: { getItem(key) { keyReads.push(key); return key === "user" ? sensitiveUser : null } },
+          get document() { throw new Error("document/cookie access forbidden") },
+          fetch: noSideEffects, XMLHttpRequest: noSideEffects,
+        })
+        queueMicrotask(() => this.handlers.message?.({ data: JSON.stringify({ id: 1, result: { result: { value: extracted } } }) }))
+      } else if (request.method === "Network.getCookies") {
+        queueMicrotask(() => this.handlers.message?.({ data: JSON.stringify({ id: 2, result: { cookies: [] } }) }))
+      }
     }
   }
   const adapter = createBrowserAccountsAdapter({
@@ -149,7 +169,7 @@ test("AgentRouter CDP reads only fixed keys and returns whitelisted nested user 
     },
   })
   assert.equal((await adapter.preview()).accounts.length, 1)
-  assert.deepEqual(cdpCalls, ["Runtime.evaluate"])
+  assert.deepEqual(cdpCalls, ["Runtime.evaluate", "Network.getCookies"])
   assert.equal(httpCalls.length, 1)
   assert.deepEqual(keyReads, ["access_token", "accessToken", "user", "auth_user", "expires_at", "token_expires_at", "expiresAt"])
   assert.deepEqual(Object.keys(JSON.parse(extracted.values.user)).sort(), ["access_token", "email", "id"])

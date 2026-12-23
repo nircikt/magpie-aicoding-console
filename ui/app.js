@@ -495,7 +495,7 @@ async function openSiteUrl(siteId, href) {
       tokenImportSiteId = siteId
       tokenImportKind = kinds.includes("cookie") ? "cookie" : "bearer"
       renderDetail(current || { sites: [] })
-      toast(`该站点用 HttpOnly Cookie 登录，普通 Chrome 后台读不到。请在站点复制${kinds.length ? kinds.join(" 或 ") : "凭据"}，再回到本页粘贴导入。`, "warn")
+      toast(`已在调试浏览器打开${siteId}（只开当前站点一个标签；GitHub / Linux.do 只需登录一次，登录态会自动续期 30 天）。登录后再次点击「打开并读取登录态」即可导入；也可在站点页面复制${kinds.length ? kinds.join(" 或 ") : "凭据"}回本页粘贴导入。`, "warn")
     } else {
       const kinds = sitePasteKinds(siteId)
       toast((read?.message || "已打开站点；未发现可导入的登录态") + (kinds.length ? `；可粘贴${kinds.join(" 或 ")}导入` : ""), "warn")
@@ -1312,8 +1312,8 @@ async function launchBrowser() {
   setBusy(true)
   try {
     const result = await api("/api/browser-accounts/launch", { method: "POST", body: JSON.stringify({}) })
-    put("#browser-preview-list", `<p class="notice ok">${esc(result.message || `已启动调试浏览器（${result.endpoint || "127.0.0.1:9222"}）。`)}${result.shortcut ? ` 桌面已创建“Google Chrome 调试版”，以后用它打开即可。` : ""}</p>`)
-    toast("调试浏览器已启动", "ok")
+    put("#browser-preview-list", `<p class="notice ok">${esc(result.message || `已启动调试浏览器（${result.endpoint || "127.0.0.1:9222"}）。`)} 只开一个空白标签；要登录哪个站点，就在「站点」里点对应站点的「打开并读取登录态」。登录态会自动续期 30 天。${result.shortcut ? ` 桌面已创建“Google Chrome 调试版”，以后用它打开即可。` : ""}</p>`)
+    toast("调试浏览器已启动（单标签）", "ok")
   } catch (error) {
     put("#browser-preview-list", `<p class="notice bad">启动失败：${esc(error.message)}</p>`)
   } finally { setBusy(false) }

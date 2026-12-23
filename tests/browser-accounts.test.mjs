@@ -192,6 +192,10 @@ test("production read script is bounded and requests only fixed whitelist keys",
     send(raw) {
       const msg = JSON.parse(raw)
       sent.push(msg)
+      if (msg.method === "Network.getCookies") {
+        setTimeout(() => this.handlers.message?.({ data: JSON.stringify({ id: msg.id, result: { cookies: [] } }) }), 0)
+        return
+      }
       assert.equal(msg.method, "Runtime.evaluate")
       assert.equal(msg.params.userGesture, false)
       assert.equal(msg.params.awaitPromise, false)
@@ -220,7 +224,9 @@ test("production read script is bounded and requests only fixed whitelist keys",
   })
   const result = await adapter.preview()
   assert.equal(result.accounts.length, 1)
-  assert.equal(sent.length, 1)
+  assert.equal(sent.length, 2)
+  assert.equal(sent[0].method, "Runtime.evaluate")
+  assert.equal(sent[1].method, "Network.getCookies")
   assert.deepEqual(sent[0].params.expression.includes("JSON.stringify"), false)
   assert.equal(JSON.stringify(result).includes(tokenFor(77)), false)
 })
